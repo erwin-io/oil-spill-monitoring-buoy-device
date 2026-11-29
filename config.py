@@ -23,18 +23,6 @@ ALLOCATABLE_GPIO = (
 
 
 # ============================================================
-# FIRST-BOOT LOCAL SETUP AP — BUILT-IN ESP32 RADIO (NO EXTERNAL GPIO)
-# ============================================================
-# Setup is not cloud ownership, PAIR or reset. The AP's unique password
-# lives on the MCU filesystem only, never in Git or cloud config.
-SETUP_AP_CONFIG = {
-    "first_boot_enabled": True,
-    "session_ms": 15 * 60 * 1000,
-    "save_grace_ms": 10 * 1000,
-    "max_clients": 2,
-}
-
-# ============================================================
 # 2. A7670C LTE MODEM — UART + TRANSISTOR CONTROL
 # ============================================================
 
@@ -108,14 +96,13 @@ ACTUATOR_CONFIG = {
 
 
 # ============================================================
-# 7. PHYSICAL BUTTONS — PAIR AND SETUP RTC-CAPABLE
+# 7. PHYSICAL BUTTONS — DISTINCT RESET AND PAIR INPUTS
 # ============================================================
 
 BUTTON_CONFIG = {
     "enabled": False,
     "pair_pin": 15,         # physical PAIR; independent from SETUP/RESET
-    "setup_pin": 16,        # physical local AP SETUP
-    "reset_action_pin": 41, # logical RESET action; separate from EN reboot
+    "reset_action_pin": 41, # physical RESET action; separate from EN reboot
 }
 
 
@@ -208,7 +195,7 @@ _PIN_FIELDS = (
     ("sdcard", ("sck_pin", "mosi_pin", "miso_pin", "cs_pin", "detect_pin")),
     ("actuators", ("sample_pump_pin", "wash_pump_pin", "dosing_pump_pin",
                    "intake_valve_pin", "wash_valve_pin", "uv_led_pin")),
-    ("buttons", ("pair_pin", "setup_pin", "reset_action_pin")),
+    ("buttons", ("pair_pin", "reset_action_pin")),
     ("power", ("battery_adc_pin", "solar_adc_pin", "leak_pin")),
     ("flow", ("flow_pulse_pin",)),
 )
@@ -286,10 +273,8 @@ def validate_hardware_config(hardware):
             used[pin] = component + "." + field
 
     # Shared I2C pins are counted only once above; RTC must match AS7341.
-    for name in ("pair_pin", "setup_pin"):
-        pin = clean["buttons"][name]
-        if pin is None or not 0 <= pin <= 21:
-            raise ValueError("PAIR and SETUP require RTC-capable wake GPIO")
+    if clean["buttons"]["pair_pin"] is None or not 0 <= clean["buttons"]["pair_pin"] <= 21:
+        raise ValueError("PAIR requires RTC-capable wake GPIO")
 
     for name in ("battery_adc_pin", "solar_adc_pin"):
         pin = clean["power"][name]

@@ -2,7 +2,6 @@ import unittest
 from services.api_client import ApiClient
 from services.telemetry import TelemetryService
 from services.health import HealthService
-from services.pairing import PairingGate
 from tests.fakes.device import FakeClock, FakeIds, FakeMeasurementSource, FakeHealthSource, FakeTransport
 
 
@@ -32,20 +31,6 @@ class ServicesTests(unittest.TestCase):
         self.assertEqual(ApiClient("buoy_SIM", "FAKE_TEST_CREDENTIAL_ONLY", self.transport).post_health(report)["status"], 201)
         self.assertEqual(self.transport.calls[0]["path"], "/api/v1/device/health")
 
-    def test_pair_only_physical_event(self):
-        gate = PairingGate()
-        self.assertFalse(gate.authorize("RESET", True))
-        self.assertFalse(gate.authorize("SETUP", True))
-        self.assertFalse(gate.authorize("PAIR", False))
-        self.assertTrue(gate.authorize("PAIR", True))
-        self.assertTrue(gate.consume())
-        self.assertFalse(gate.consume())
-
-    def test_pair_authorization_revoked_by_other_action(self):
-        gate = PairingGate()
-        gate.authorize("PAIR", True)
-        self.assertFalse(gate.authorize("RESET", True))
-        self.assertFalse(gate.consume())
 
 
 if __name__ == "__main__":

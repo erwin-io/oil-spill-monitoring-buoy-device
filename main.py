@@ -9,7 +9,6 @@ from config import default_config, default_hardware_config
 from drivers.unbound import UnboundBoard
 
 RUNTIME = None
-PORTAL = None
 CLOUD = None
 
 
@@ -29,23 +28,19 @@ def status():
     if RUNTIME is None:
         return {"state": "NOT_STARTED"}
     snapshot = RUNTIME.snapshot()
-    snapshot["setupAp"] = ("ACTIVE" if PORTAL is not None and PORTAL.active
-                           else "INACTIVE")
     if CLOUD is not None:
         snapshot.update(CLOUD.snapshot())
     return snapshot
 
 
 def serve_forever(board=None, settings=None, hardware=None, clock=None,
-                  output=print, max_ticks=None, setup_portal=None,
-                  pairing_service=None, pair_input=None, cloud_service=None):
+                  output=print, max_ticks=None, cloud_service=None):
     """Run the Module D heartbeat and scheduler. Ctrl+C releases the REPL.
 
     max_ticks is for finite deterministic tests only; normal boot is resident.
     """
-    global RUNTIME, PORTAL, CLOUD
+    global RUNTIME, CLOUD
     RUNTIME = None
-    PORTAL = None
     CLOUD = None
     if settings is None:
         settings = default_config()
@@ -57,33 +52,6 @@ def serve_forever(board=None, settings=None, hardware=None, clock=None,
         clock = SystemClock()
     RUNTIME = FirmwareRuntime(startup, settings, clock)
     output("Module D local services active | sensor=NOT_INSTALLED | modem=STARTING_IF_PROVISIONED")
-    # AP is created only at real ESP32 MicroPython boot, never in desktop tests.
-    # Unconfigured devices may open a short-lived password-protected setup AP.
-    if setup_portal is None:
-        import sys
-        if sys.implementation.name == "micropython":
-            try:
-                from services.setup_portal import create_device_portal
-                setup_portal = create_device_portal(clock)
-            except Exception as exc:
-                output("BlueGuard setup AP unavailable | " + type(exc).__name__)
-    if setup_portal is not None:
-        try:
-            if setup_portal.start():
-                PORTAL = setup_portal
-                output("BlueGuard setup AP | SSID=" + PORTAL.ssid + " | IP=" + PORTAL.ip)
-                # PROTOTYPE ONLY: physical serial is the current key handoff.
-                # Production units require a protected printed manufacturing label.
-                output("BlueGuard first-boot AP password (prototype serial): " + PORTAL.password)
-                output("Open http://" + PORTAL.ip + "/ on a phone connected to this AP")
-            else:
-                output("BlueGuard local setup already saved | AP=OFF")
-        except Exception as exc:
-            output("BlueGuard setup AP failed | " + type(exc).__name__)
-            try:
-                setup_portal.close()
-            except Exception:
-                pass
     if cloud_service is None:
         import sys
         if sys.implementation.name == "micropython":
@@ -96,9 +64,6 @@ def serve_forever(board=None, settings=None, hardware=None, clock=None,
     CLOUD = cloud_service
     cloud_status = None
     pairing_status = None
-    if (pairing_service is None) != (pair_input is None):
-        # Never activate a pairing service without a genuine physical input.
-        raise ValueError("Pairing requires physical input and certified transport")
     loops = 0
     try:
         while True:
@@ -115,18 +80,6 @@ def serve_forever(board=None, settings=None, hardware=None, clock=None,
                         output("BlueGuard pairing | " + pairing_status)
                 except Exception as exc:
                     output("BlueGuard cellular fault | " + type(exc).__name__)
-            if pairing_service is not None:
-                # Explicitly attached verified GPIO/button and cloud transport.
-                if pair_input.poll():
-                    pairing_service.physically_pressed()
-                    output("BlueGuard physical PAIR requested")
-                pairing_service.tick()
-            if PORTAL is not None:
-                try:
-                    PORTAL.tick()
-                except Exception as exc:
-                    output("BlueGuard setup AP stopped | " + type(exc).__name__)
-                    PORTAL.close()
             event = RUNTIME.tick()
             if event:
                 output(event)
@@ -138,10 +91,6 @@ def serve_forever(board=None, settings=None, hardware=None, clock=None,
     except KeyboardInterrupt:
         output("BlueGuard service stopped by operator; hardware outputs untouched")
         return status()
-    finally:
-        # Stop the local network listener when operator interrupts firmware.
-        if PORTAL is not None:
-            PORTAL.close()
 
 
 if __name__ == "__main__":

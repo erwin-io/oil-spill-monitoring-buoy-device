@@ -121,8 +121,8 @@ class HardwareConfigTests(unittest.TestCase):
                 if pin is not None:
                     self.assertNotIn(pin, used, (name, field))
                     used[pin] = name + "." + field
-        self.assertEqual(len(used), 23)
-        self.assertEqual(set(used), set(ALLOCATABLE_GPIO))
+        self.assertEqual(len(used), 22)
+        self.assertTrue(set(used).issubset(set(ALLOCATABLE_GPIO)))
 
     def test_shared_i2c_and_distinct_sensor_addresses(self):
         a, r = self.hardware["as7341"], self.hardware["rtc"]

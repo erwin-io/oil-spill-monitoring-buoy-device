@@ -88,7 +88,11 @@ class ManifestTests(unittest.TestCase):
 
     def test_manifest_rejects_symlink(self):
         (self.root / "main.py").unlink()
-        (self.root / "main.py").symlink_to(self.root / "config.py")
+        try:
+            (self.root / "main.py").symlink_to(self.root / "config.py")
+        except OSError as exc:
+            if getattr(exc,'winerror',None)==1314:self.skipTest('Windows symlink privilege unavailable')
+            raise
         with self.assertRaises(d.DeployError):
             d.load_manifest(self.root)
 

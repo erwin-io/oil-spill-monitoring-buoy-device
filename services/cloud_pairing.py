@@ -1,14 +1,12 @@
-"""BlueGuard QR v2 pairing, started only by a debounced physical PAIR event.
+"""BlueGuard QR v3 pairing, requiring separate physical RESET and PAIR events.
 
-The phone creates an authenticated pair intent *before* this device receives
-the physical button event. Device identity is factory-provisioned; only the
-device can initiate a challenge over certificate-verified HTTPS. This module
-never imports machine, starts networking, reads a QR, or persists a nonce.
+The device opens a short window on RESET, the phone requests with its private
+QR credential, then PAIR confirms through verified HTTPS. This service imports
+no GPIO or network driver and never persists a nonce.
 """
 import time
-from services.pairing import PairingGate
 
-PROTOCOL=2
+PROTOCOL=3
 MAX_PAIR_SECONDS=300
 RETRY_INTERVAL_MS=12000
 _TERMINAL=("CONFIRMED","EXPIRED","CONFLICT","INTENT_REQUIRED",
@@ -61,9 +59,8 @@ def _error_code(response):
     # No remote text is exposed to status or serial.
     allowed=("DEVICE_AUTH_FAILED","DEVICE_DISABLED","INVALID_PAIRING_NONCE",
              "DEVICE_NOT_FOUND","NOT_FOUND","PAIR_INTENT_REQUIRED",
-             "PAIRING_CONFLICT","PAIRING_PROTOCOL_CONFLICT",
-             "PAIRING_NOT_PENDING","CHALLENGE_EXPIRED","ALREADY_OWNED",
-             "INVALID_PAIRING_PROTOCOL","VALIDATION_ERROR","RATE_LIMITED")
+             "PAIRING_CONFLICT","PAIRING_NOT_PENDING","ALREADY_OWNED",
+             "VALIDATION_ERROR","RATE_LIMITED")
     return code if isinstance(code,str) and code in allowed else None
 
 class CloudPairing:
@@ -77,7 +74,8 @@ class CloudPairing:
         self._transport=transport
         self._clock=clock
         self._utc_now=utc_now if utc_now is not None else time.gmtime
-        self._gate=PairingGate()
+        self._reset_started_ms=None
+        self._reset_budget_ms=None
         self._intent=None
         self._challenge=None
         self._nonce=None
@@ -118,15 +116,12 @@ class CloudPairing:
             return "AUTH_FAILED"
         if status==403 or status==404:
             return "REJECTED"
-        if status==422 or code in ("PAIRING_PROTOCOL_CONFLICT",
-                                   "INVALID_PAIRING_PROTOCOL","VALIDATION_ERROR"):
+        if status==422 or code=="VALIDATION_ERROR":
             return "PROTOCOL_ERROR"
         if code=="PAIR_INTENT_REQUIRED":
             return "INTENT_REQUIRED"
         if code=="PAIRING_CONFLICT":
             return "CONFLICT"
-        if code=="CHALLENGE_EXPIRED":
-            return "EXPIRED"
         if code=="ALREADY_OWNED":
             # Another user, or our successful response was lost. Do not infer.
             return "UNVERIFIED"
@@ -136,12 +131,12 @@ class CloudPairing:
 
     def physically_pressed(self):
         """Only call from a genuine debounced GPIO15 physical-input event."""
-        if self.state in ("CONFIRMING","RETRYING","CONFIRMED","UNVERIFIED"):
+        if self.state!="RESET_READY":
             return False
-        if not self._gate.authorize("PAIR",physically_pressed=True):
-            return False
-        if not self._gate.consume():
-            return False
+        if self._clock.ticks_diff(self._clock.ticks_ms(),self._reset_started_ms)>=self._reset_budget_ms:
+            return self._fail("EXPIRED","RESET_EXPIRED")
+        self._reset_started_ms=None
+        self._reset_budget_ms=None
         self._clear()
         self.last_error="NONE"
         self.state="REQUESTING_CHALLENGE"
@@ -181,7 +176,48 @@ class CloudPairing:
         self.state="CONFIRMING"
         return True
 
+    def physically_reset(self):
+        """Only call from the distinct physical RESET input, never from software boot."""
+        if self.state in ("CONFIRMING","RETRYING"):
+            return False
+        self._clear()
+        self.last_error="NONE"
+        self.state="REQUESTING_RESET"
+        try:
+            response=self._request("/api/v1/device/pairing-reset",
+                                   {"protocol":PROTOCOL})
+        except Exception:
+            return self._fail("RETRY_REQUIRED","NETWORK_UNCERTAIN")
+        if not isinstance(response,dict):
+            return self._fail("PROTOCOL_ERROR","MALFORMED_RESPONSE")
+        code=_error_code(response)
+        status=response.get("status")
+        if status!=201:
+            return self._fail(self._classify(status,code),code or "SERVER_REJECTED")
+        body=response.get("body")
+        required={"protocol","deviceId","state","expiresAt"}
+        if (not isinstance(body,dict) or set(body)!=required or
+                type(body.get("protocol"))!=int or body["protocol"]!=PROTOCOL or
+                body.get("deviceId")!=self._id or
+                body.get("state")!="RESET"):
+            return self._fail("PROTOCOL_ERROR","MALFORMED_RESPONSE")
+        try:
+            now=_seconds_utc(self._utc_now())
+            expires=_expiry_seconds(body["expiresAt"])
+        except (TypeError,ValueError,OverflowError):
+            return self._fail("PROTOCOL_ERROR","INVALID_EXPIRY")
+        remaining=expires-now
+        if not 0<remaining<=MAX_PAIR_SECONDS+5:
+            return self._fail("EXPIRED","INVALID_EXPIRY")
+        self._reset_started_ms=self._clock.ticks_ms()
+        self._reset_budget_ms=min(MAX_PAIR_SECONDS,remaining)*1000
+        self.state="RESET_READY"
+        return True
+
     def tick(self):
+        if self.state=="RESET_READY" and self._clock.ticks_diff(
+                self._clock.ticks_ms(),self._reset_started_ms)>=self._reset_budget_ms:
+            self._fail("EXPIRED","RESET_EXPIRED")
         if self.state not in ("CONFIRMING","RETRYING"):
             return self.state
         now=self._clock.ticks_ms()

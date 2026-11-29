@@ -153,7 +153,6 @@ class RuntimeTests(unittest.TestCase):
         for name in (
                 "services/device_identity.py",
                 "services/verified_https.py",
-                "services/setup_portal.py",
                 "drivers/a7670c_ppp.py"):
             with self.subTest(name=name):
                 self.assertNotIn(" from None", (root/name).read_text())
@@ -182,7 +181,7 @@ class RuntimeTests(unittest.TestCase):
             identity_loader=lambda:{"deviceId":"buoy_01","deviceKey":"x"*48},
             profile_loader=lambda:{"host":"api.example.com","caDerPath":"/ca.der"},
             transport_factory=lambda _:http,
-            pair_button_factory=lambda _:FakeButton(),time_sync=lambda:None)
+            pair_button_factory=lambda _:FakeButton(),reset_button_factory=lambda _:FakeButton(),time_sync=lambda:None)
         service.tick()
         self.assertEqual(service.status,"CLOUD_READY")
         # time is system UTC on the host. Avoid making a fake cloud success claim.

@@ -25,12 +25,9 @@
     "services/health.py",
     "services/network.py",
     "services/optics.py",
-    "services/pairing.py",
     "services/provisioning.py",
-    "services/setup_portal.py",
     "services/telemetry.py",
     "services/verified_https.py",
-    "web/setup.html",
     "main.py"
   ]
 }

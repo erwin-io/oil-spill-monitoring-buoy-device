@@ -1,6 +1,6 @@
 # BlueGuard Buoy — Module D Device Firmware
 
-**Module D resident firmware services now run even without Module E.** The ESP32-S3 runs a monotonic measurement scheduler, periodic heartbeat and live uptime/status reporting with no AS7341/UV sensor. Sensor-dependent opportunities are skipped, never invented as oil readings. The safe A7670C AT driver remains offline-tested; real modem/cloud, pumps and pairing still require electrical integration. The device can now serve a temporary first-boot Wi-Fi setup portal.
+**Module D resident firmware services now run even without Module E.** The ESP32-S3 runs a monotonic measurement scheduler, periodic heartbeat and live uptime/status reporting with no AS7341/UV sensor. Sensor-dependent opportunities are skipped, never invented as oil readings. The safe A7670C AT driver remains offline-tested; real modem/cloud, pumps and pairing still require electrical integration. Factory APN and label provisioning is offline; the customer AP portal is removed.
 
 ## Desktop tests
 
@@ -50,12 +50,9 @@ Documentation: [Architecture](docs/ARCHITECTURE.md) · [Module D progress](docs/
 
 **Security:** Never commit real device credentials. No production Firebase/Vercel endpoint is contacted by desktop simulations or deployment tools. The device repo currently uses `main` directly by owner authorization; successful tests do not establish physical acceptance.
 
-## First-boot local Wi-Fi setup
+## Offline factory provisioning
 
-When the ESP32-S3 is unprovisioned, it **automatically advertises a short-lived, WPA2-protected BlueGuard-XXXXXX hotspot** on MicroPython boot. Connect your phone, enter the unique AP password printed to the physical USB serial console for this development prototype, and browse http://192.168.4.1/. No F5 or command is needed to start the AP. Local setup currently stores a device label and SIM-provider APN only, without sending data to cloud or claiming ownership.
-
-The portal closes after 15 minutes or shortly after successful save. Once provisioned, automatic AP startup is disabled; verified physical SETUP re-entry and per-device factory credential labeling are still necessary before production shipping. The APN is **not yet sent to an actual A7670C modem**. See [Setup AP guide](docs/SETUP_AP.md).
-
+Use `tools/factory_provision.py` before installation to write the factory identity, APN, label and CA trust configuration to device storage. The customer Wi-Fi setup portal is removed. Verify the physical GPIO map and TLS on the real board before deployment.
 
 ## Module E — optics and edge ML software
 
@@ -68,21 +65,17 @@ Desktop-only Random Forest training (requires scikit-learn):
 
 The training script requires physical samples and groups by independent experiment/run ID. No bundled ready-to-use oil classifier exists. See docs/MODULE_E_EVIDENCE.md.
 
-## Device cloud pairing core
+## QR v3 device pairing
 
-services/cloud_pairing.py implements QR v2 (mobile creates intent first, physical PAIR triggers device-authenticated protocol-2 challenge, device confirms matching intent/challenge/nonce, and Firebase commits ownership). On MicroPython, main.py instantiates the cellular runtime automatically after factory credentials, CA and APN exist. Desktop CI cannot prove physical LTE, device auth, button electrical wiring or real ownership confirmation.
-
-
-## Production pairing integration boundary
-
-The firmware includes the new physical_pair_button, device_identity and cloud_pairing modules. The resident firmware loop supports injected physical button + pairing service but does NOT construct these by default: it still needs real certificate-verified A7670C HTTPS and factory-provisioned device ID/key. The PAIR input is proposed on GPIO15; never substitute SETUP or EN/reset. The identity file /blueguard-identity.json is a local factory-only record with schema=1, deviceId and deviceKey, excluded from firmware Git/deploy manifest and setup AP. Plain MicroPython flash storage is not itself secure: production secure boot/flash encryption and protected provisioning are pending. No fake keys or fake server confirmations are allowed.
-
+`services/cloud_pairing.py` is the single pairing state machine. A distinct physical RESET input (GPIO41, subject to board validation) opens a five-minute cloud window. A signed-in user submits the private QR credential through the app. A separate physical PAIR input (GPIO15) obtains a device-authenticated nonce and confirms ownership through HTTPS. Boot and reboot never clear an existing owner. `tools/pairing_simulator.py` drives the actual service with simulated GPIO and local HTTP during offline acceptance; it does not prove real hardware behavior.
 
 ## Autonomous LTE and app pairing
 
 The firmware now includes UART-to-PPP cellular dial, certificate/hostname-verifying HTTPS, physical PAIR input, cloud challenge/confirmation and actual health posting, with boot-time automatic initialization after factory device identity and reviewed trust anchor provisioning. Hardware acceptance is pending. See docs/CELLULAR_PAIRING.md.
 
 
-## QR v2 mobile pairing — firmware/software milestone
+## Pairing acceptance
 
-The API and Android app now use JSON `{"v":2,"deviceId":"BG-000124"}` as a **public ID-only QR**, and protocol=2 challenge/confirmation over A7670C LTE. The device never reads/scans QR; the phone creates a short-lived pair intent; a **real GPIO15 PAIR event** asks the API to bind a challenge to that specific pending intent. The device submits `protocol`, `intentId`, `challengeId`, and a private nonce; it reports CONFIRMED **only** after the matching authenticated API response. During unknown confirmation outcome, status is UNVERIFIED rather than a fabricated successful claim. Serial diagnostics expose sanitized state names only. Do not paste the QR example into an online generator using any private key (the example contains only the public ID). See [QR v2 firmware acceptance](docs/CELLULAR_PAIRING.md).
+Run the API repository's `run-pairing-tests.cmd` with all three repositories as siblings. See `docs/CELLULAR_PAIRING.md` for QR v3 device integration and the API's `docs/QR_V3_DEVICE_PAIRING_CONTRACT.md` for the wire contract. Actual ESP32-S3 GPIO, A7670C LTE, certificate validation and Firestore concurrency require separate external acceptance.
+
+

@@ -33,7 +33,7 @@ class CellularService:
     def __init__(self,clock,local_store,cellular_factory=open_board_cellular,
                  identity_loader=load_identity,profile_loader=load_cloud_profile,
                  transport_factory=create_verified_transport,
-                 pair_button_factory=None,time_sync=synchronize_time):
+                 pair_button_factory=None,reset_button_factory=None,time_sync=synchronize_time):
         self.clock=clock
         self.store=local_store
         self.cellular_factory=cellular_factory
@@ -41,10 +41,12 @@ class CellularService:
         self.profile_loader=profile_loader
         self.transport_factory=transport_factory
         self.pair_button_factory=pair_button_factory
+        self.reset_button_factory=reset_button_factory
         self.time_sync=time_sync
         self.cellular=None
         self.pair=None
         self.button=None
+        self.reset_button=None
         self.client=None
         self.last_retry_ms=None
         self.last_health_ms=None
@@ -59,6 +61,7 @@ class CellularService:
         self.cellular=None
         self.pair=None
         self.button=None
+        self.reset_button=None
         self.client=None
 
     def _start(self):
@@ -90,6 +93,11 @@ class CellularService:
             self.button=create_physical_pair_button(self.clock)
         else:
             self.button=self.pair_button_factory(self.clock)
+        if self.reset_button_factory is None:
+            from drivers.physical_pair_button import create_physical_pair_button
+            self.reset_button=create_physical_pair_button(self.clock,pin_number=41)
+        else:
+            self.reset_button=self.reset_button_factory(self.clock)
         self.status="CLOUD_READY"
         self.last_health_ms=None
 
@@ -113,6 +121,8 @@ class CellularService:
             self.status="CONNECTIVITY_RETRY_PENDING"
             self.last_retry_ms=now
             return
+        if self.reset_button.poll():
+            self.pair.physically_reset()
         if self.button.poll():
             self.pair.physically_pressed()
         self.pair.tick()

@@ -4,7 +4,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import main
 from drivers.physical_pair_button import PairButton
 from services.device_identity import load_identity, IdentityNotProvisioned
 
@@ -79,30 +78,6 @@ class PairHardwareTests(unittest.TestCase):
             with self.assertRaises(IdentityNotProvisioned):
                 load_identity(str(Path(d)/"none.json"))
 
-    def test_no_pairing_without_physical_source(self):
-        class FakePair:
-            pass
-        with self.assertRaises(ValueError):
-            main.serve_forever(clock=Clock(),max_ticks=1,
-                               pairing_service=FakePair(),output=lambda _:None)
-
-    def test_pairing_service_only_pollable_with_verified_input(self):
-        class FakePair:
-            def __init__(self):self.attempts=0;self.ticks=0
-            def physically_pressed(self):self.attempts+=1
-            def tick(self):self.ticks+=1
-        class FakeInput:
-            def __init__(self):self.pressed=False
-            def poll(self):
-                if self.pressed:return True
-                self.pressed=True
-                return False
-        pair=FakePair()
-        state=main.serve_forever(clock=Clock(),max_ticks=3,output=lambda _:None,
-                                 pairing_service=pair,pair_input=FakeInput())
-        self.assertEqual(pair.attempts,2)
-        self.assertEqual(pair.ticks,3)
-        self.assertEqual(state["state"],"RUNNING_OFFLINE")
 
 
 if __name__=="__main__":
