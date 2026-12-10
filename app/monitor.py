@@ -6,6 +6,7 @@ from app.runtime import SystemClock
 from app.sampling import SamplingCycle, CYCLE_MS
 from services.measurement_queue import MeasurementQueue
 from drivers.as7343 import AS7343
+from config import PUMP_PIN, UV_PIN, I2C_SDA, I2C_SCL
 
 def timestamp():
     t = time.gmtime()
@@ -48,9 +49,10 @@ def run():
     clock = SystemClock()
     # Do not guess relay polarity or energize unverified pins.
     settings = load_settings()
-    pump = relay(4, settings["pumpActiveLow"])
-    uv = relay(21, settings["uvActiveLow"])
+    pump = relay(PUMP_PIN, settings["pumpActiveLow"])
+    uv = None
     try:
+        uv = relay(UV_PIN, settings["uvActiveLow"])
         queue = MeasurementQueue()
         boot_id = uid()
         cycle = None
@@ -64,7 +66,7 @@ def run():
             start = clock.ticks_ms()
             try:
                 if cycle is None:
-                    bus = I2C(0, sda=Pin(8), scl=Pin(9), freq=100000, timeout=50000)
+                    bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
                     sensor = AS7343(bus, clock)
                     cycle = SamplingCycle(clock, pump, uv, sensor)
                 record = cycle.run()
@@ -80,6 +82,7 @@ def run():
                 clock.sleep_ms(100)
     finally:
         try:
-            uv(False)
+            if uv is not None:
+                uv(False)
         finally:
             pump(False)

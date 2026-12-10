@@ -1,13 +1,12 @@
 """Trusted factory-only provisioning for a physically attached ESP32-S3.
 
 Requires a backend-registered device ID and its one-time-issued upload key.
-Never accepts the private customer QR credential in place of the deviceKey. Never prints keys.
+Never prints device keys.
 Example:
   py -3 tools/factory_provision.py --port COM15 --device-id buoy_001 \
       --api-host YOUR_VERIFIED_HOST --ca-der C:\\trusted\\root-ca.der \
       --apn YOUR_CARRIER_APN --label "BlueGuard Buoy"
-The protected QR v3 customer label carries the separate QR credential issued
-by the backend. The device upload key is never placed in that QR.
+The public monitoring QR carries only the device ID.
 """
 import argparse
 import getpass
@@ -74,7 +73,7 @@ def provision(port,device_id,host,ca_path,secret,apn,label):
                 pass
             _run(port,"fs","cp",str(name),":/"+remote)
     # Do not echo identity, device upload key or certificate to terminal.
-    return "Factory files installed. Power-cycle board to activate cellular pairing."
+    return "Factory files installed. Power-cycle after configuring verified hardware and upload settings."
 
 def main():
     p=argparse.ArgumentParser(description="Provision backend-registered BlueGuard ESP32")
@@ -85,7 +84,7 @@ def main():
     p.add_argument("--apn",required=True,help="Carrier APN for offline factory setup")
     p.add_argument("--label",required=True,help="Local device label")
     args=p.parse_args()
-    key=getpass.getpass("Enter the backend-issued DEVICE UPLOAD KEY (not the private QR credential): ")
+    key=getpass.getpass("Enter the backend-issued DEVICE UPLOAD KEY: ")
     try:
         print(provision(args.port,args.device_id,args.api_host,args.ca_der,key,args.apn,args.label))
     except (ValueError,OSError,RuntimeError,subprocess.TimeoutExpired) as exc:

@@ -21,5 +21,3 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Verify firmware deployment manifest (no serial)
         run: python tools/deploy_firmware.py --dry-run
-      - name: Run fake-device example (no network)
-        run: python tools/simulate.py

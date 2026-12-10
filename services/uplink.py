@@ -1,102 +1,99 @@
-"""Isolated worker: LTE first, saved Wi-Fi fallback, durable retries.
-Never touches pump or UV. The new AS7343 ingestion endpoint is opt-in
-until the API contract is implemented; the old AS7341 endpoint is not reused.
+"""LTE-first uplink, protected AP setup and saved STA fallback.
+Runs separately from sampling. Never controls relays.
 """
 from drivers.a7670c_ppp import open_board_cellular
 from services.device_identity import load_identity
 from services.verified_https import load_cloud_profile, create_verified_transport
 from services.wifi_setup import WifiSetup, load_wifi
 
+PATH = "/api/v1/device/optical-measurements"
 
-def sync_time():
-    import ntptime
-    ntptime.settime()
-
+def upload_one(queue, identity, transport):
+    pending = queue.peek()
+    if pending is None:
+        return None
+    path, record = pending
+    response = transport.request("POST", PATH, {
+        "X-Device-ID": identity["deviceId"], "X-Device-Key": identity["deviceKey"]
+    }, record)
+    status = response.get("status")
+    if status in (200, 201):
+        queue.acknowledge(path)
+    return status
 
 def worker(clock, queue, settings):
     wifi = WifiSetup(settings["apName"], settings["apPassword"])
     cellular = None
     route = None
-    retry_at = None
-    wifi_attempt = None
-    synced_route = None
-    last_sync = None
+    last_lte = last_sta = last_upload = None
+    synced = False
+
+    def due(last, interval):
+        return last is None or clock.ticks_diff(clock.ticks_ms(), last) >= interval
+
     while True:
         try:
-            now = clock.ticks_ms()
             if route == "LTE" and not cellular.ppp.isconnected():
                 cellular.disconnect()
-                cellular, route = None, None
+                cellular, route, synced = None, None, False
             if route == "WIFI" and not wifi.sta.isconnected():
-                route = None
+                route, synced = None, False
             if route is None:
-                if retry_at is None or clock.ticks_diff(now, retry_at) >= 120000:
-                    if cellular:
-                        cellular.disconnect()
+                # Saved Wi-Fi can recover while LTE is in backoff.
+                if wifi.sta.isconnected():
+                    route = "WIFI"
+                elif due(last_lte, 120000):
+                    wifi.close()
                     wifi.sta.active(False)
                     try:
                         cellular = open_board_cellular(clock)
                         cellular.connect(settings["apn"], register_timeout_ms=15000,
                                          ppp_timeout_ms=15000)
                         route = "LTE"
-                        wifi.close()
                     except Exception:
-                        if cellular:
+                        if cellular is not None:
                             cellular.disconnect()
                         cellular = None
-                        wifi_attempt = None
-                    retry_at = clock.ticks_ms()
+                        last_sta = None
+                    last_lte = clock.ticks_ms()
                 if route is None:
                     wifi.open()
                     changed = wifi.poll()
-                    now = clock.ticks_ms()
-                    if changed or wifi_attempt is None or clock.ticks_diff(now, wifi_attempt) >= 30000:
-                        wifi_attempt = now
+                    if changed or due(last_sta, 30000):
+                        last_sta = clock.ticks_ms()
                         saved = load_wifi()
                         if saved:
                             wifi.sta.active(True)
                             wifi.sta.disconnect()
                             wifi.sta.connect(*saved)
-                    if wifi.sta.isconnected():
-                        route = "WIFI"
-            if route == "WIFI":
-                # Keep working Wi-Fi; retry LTE only after Wi-Fi is lost.
-                if wifi.poll():
-                    wifi.sta.disconnect()
-                    wifi_attempt = None
-                    route = None
-                    continue
             if route:
-                now = clock.ticks_ms()
-                if route != synced_route or last_sync is None or clock.ticks_diff(now, last_sync) >= 600000:
-                    synced_route, last_sync = route, now
+                wifi.close()
+                if not synced:
                     try:
-                        sync_time()
+                        import ntptime
+                        ntptime.settime()
                     except Exception:
                         pass
-                if settings.get("uploadEnabled") is True:
-                    pending = queue.peek()
-                    if pending:
-                        path, record = pending
-                        identity = load_identity()
-                        transport = create_verified_transport(load_cloud_profile())
-                        response = transport.request("POST", "/api/v1/device/optical-measurements",
-                            {"X-Device-ID": identity["deviceId"], "X-Device-Key": identity["deviceKey"]},
-                            record)
-                        if response.get("status") in (200, 201):
-                            queue.acknowledge(path)
-                        elif response.get("status") in (429, 503):
-                            clock.sleep_ms(response.get("retryAfter", 30) * 1000)
-                        else:
-                            clock.sleep_ms(30000)
-        except Exception:
-            if cellular:
+                    synced = True
+                    print("Uplink route:", route)
+                if settings.get("uploadEnabled") is True and due(last_upload, 5000):
+                    last_upload = clock.ticks_ms()
+                    status = upload_one(queue, load_identity(),
+                                        create_verified_transport(load_cloud_profile()))
+                    if status not in (None, 200, 201):
+                        print("Upload retained; HTTP status:", status)
+                        clock.sleep_ms(30000)
+        except Exception as exc:
+            print("Uplink unavailable:", type(exc).__name__)
+            if cellular is not None:
                 try:
                     cellular.disconnect()
                 except Exception:
                     pass
                 cellular = None
-            route = None
-            synced_route = None
+            if route == "WIFI":
+                wifi.sta.disconnect()
+                last_sta = None
+            route, synced = None, False
             clock.sleep_ms(5000)
         clock.sleep_ms(1000)

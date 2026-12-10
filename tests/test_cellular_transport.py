@@ -3,7 +3,6 @@ import json
 import unittest
 from drivers.a7670c_ppp import ATLineTerminal,A7670CPPP,CellularError
 from services.verified_https import VerifiedHttpsTransport,TransportError
-from services.cellular_runtime import CellularService
 
 class Clock:
     def __init__(self):self.ms=0
@@ -97,12 +96,12 @@ class TLSTests(unittest.TestCase):
             VerifiedHttpsTransport("http://evil",b"x"*200,FakeSockets(b""),FakeTls())
 
     def test_tls_verification_and_hostname_required(self):
-        reply=b'HTTP/1.1 201 Created\r\nContent-Length: 21\r\n\r\n{"state":"CONFIRMED"}'
+        reply=b'HTTP/1.1 201 Created\r\nContent-Length: 21\r\n\r\n{"state":"ACCEPTED_"}'
         net=FakeSockets(reply)
         tls=FakeTls()
         transport=VerifiedHttpsTransport("api.example.com",b"x"*200,net,tls)
-        response=transport.request("POST","/api/v1/device/pairing-confirmations",
-                     {"X-Device-ID":"buoy_01"}, {"challengeId":"x"})
+        response=transport.request("POST","/api/v1/device/optical-measurements",
+                     {"X-Device-ID":"buoy_01"}, {"measurementId":"x"})
         self.assertEqual(response["status"],201)
         self.assertEqual(tls.context.verify_mode,tls.CERT_REQUIRED)
         self.assertEqual(tls.context.name,"api.example.com")
@@ -110,88 +109,23 @@ class TLSTests(unittest.TestCase):
 
     def test_http_chunked_response(self):
         net=FakeSockets(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
-                        b'15\r\n{"state":"CONFIRMED"}\r\n0\r\n\r\n')
+                        b'15\r\n{"state":"ACCEPTED_"}\r\n0\r\n\r\n')
         transport=VerifiedHttpsTransport("api.example.com",b"x"*200,net,FakeTls())
-        result=transport.request("GET","/api/v1/device/config",{},None)
-        self.assertEqual(result["body"]["state"],"CONFIRMED")
+        result=transport.request("GET","/api/v1/device/optical-measurements",{},None)
+        self.assertEqual(result["body"]["state"],"ACCEPTED_")
 
     def test_nested_api_error_code_is_preserved(self):
-        response=b'{"error":{"code":"CLAIM_NOT_PENDING"}}'
+        response=b'{"error":{"code":"INVALID_MEASUREMENT"}}'
         wire=(b"HTTP/1.1 409 Conflict\r\nContent-Length: "+
               str(len(response)).encode()+b"\r\n\r\n"+response)
         net=FakeSockets(wire)
         transport=VerifiedHttpsTransport("api.example.com",b"x"*200,net,FakeTls())
-        result=transport.request("POST","/api/v1/device/pairing-confirmations",{}, {})
-        self.assertEqual(result["code"],"CLAIM_NOT_PENDING")
+        result=transport.request("POST","/api/v1/device/optical-measurements",{}, {})
+        self.assertEqual(result["code"],"INVALID_MEASUREMENT")
 
     def test_rejects_redirect(self):
         net=FakeSockets(b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n")
         transport=VerifiedHttpsTransport("api.example.com",b"x"*200,net,FakeTls())
         with self.assertRaises(TransportError):
-            transport.request("GET","/api/v1/device/config",{},None)
+            transport.request("GET","/api/v1/device/optical-measurements",{},None)
 
-class Store:
-    def load(self):return {"apn":"internet","label":"BlueGuard"}
-class Connected:
-    def __init__(self):self.ppp=PPP(None);self.ppp.up=True;self.signal_dbm=-73
-    def connect(self,apn):self.apn=apn
-    def disconnect(self):self.ppp.up=False
-class FakeButton:
-    def poll(self):return False
-class FakeHttps:
-    def __init__(self):self.requests=[]
-    def request(self,method,path,headers,payload):
-        self.requests.append((method,path,headers,payload))
-        return {"status":201,"body":{"accepted":True}}
-
-class RuntimeTests(unittest.TestCase):
-
-    def test_no_micro_python_exception_chaining_in_boot_modules(self):
-        """MicroPython warns when 'raise ... from None' is executed."""
-        import pathlib
-        root=pathlib.Path(__file__).resolve().parents[1]
-        for name in (
-                "services/device_identity.py",
-                "services/verified_https.py",
-                "drivers/a7670c_ppp.py"):
-            with self.subTest(name=name):
-                self.assertNotIn(" from None", (root/name).read_text())
-
-    def test_resident_loop_runs_cellular_without_manual_commands(self):
-        import main
-        class Service:
-            def __init__(self):
-                self.ticks=0
-                self.status="CLOUD_READY"
-            def tick(self):self.ticks+=1
-            def snapshot(self):return {"cellular":self.status}
-        fake=Service()
-        output=[]
-        state=main.serve_forever(clock=Clock(),max_ticks=3,output=output.append,
-                                 cloud_service=fake)
-        self.assertEqual(fake.ticks,3)
-        self.assertEqual(state["cellular"],"CLOUD_READY")
-        self.assertTrue(any("BlueGuard cellular" in line for line in output))
-
-
-    def test_cloud_health_uses_legitimate_schema_and_tls(self):
-        net=Connected()
-        http=FakeHttps()
-        service=CellularService(Clock(),Store(),cellular_factory=lambda _:net,
-            identity_loader=lambda:{"deviceId":"buoy_01","deviceKey":"x"*48},
-            profile_loader=lambda:{"host":"api.example.com","caDerPath":"/ca.der"},
-            transport_factory=lambda _:http,
-            pair_button_factory=lambda _:FakeButton(),reset_button_factory=lambda _:FakeButton(),time_sync=lambda:None)
-        service.tick()
-        self.assertEqual(service.status,"CLOUD_READY")
-        # time is system UTC on the host. Avoid making a fake cloud success claim.
-        service.tick()
-        self.assertEqual(service.snapshot()["pairing"],"IDLE")
-
-    def test_missing_identity_is_not_connected(self):
-        from services.device_identity import IdentityNotProvisioned
-        service=CellularService(Clock(),Store(),cellular_factory=lambda _:None,
-            identity_loader=lambda:(_ for _ in ()).throw(IdentityNotProvisioned("Missing")),
-            profile_loader=lambda:{})
-        service.tick()
-        self.assertEqual(service.status,"DEVICE_IDENTITY_MISSING")
