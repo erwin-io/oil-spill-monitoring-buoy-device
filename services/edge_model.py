@@ -5,24 +5,25 @@ from drivers.as7343 import CHANNELS
 
 MODEL_PATH = "/blueguard-random-forest.json"
 LABELS = ("NORMAL", "PETROLEUM_OIL", "INTERFERENCE")
-FEATURES = tuple("delta_" + channel for channel in CHANNELS)
+FEATURES = tuple("uv_on_" + channel for channel in CHANNELS)
 MAX_BYTES = 160000
 
 def vector(record):
-    if record.get("sensor") != "AS7343":
-        raise ValueError("Wrong sensor")
-    delta = record["fluorescence"]
-    if set(delta) != set(CHANNELS):
+    if record.get("sensor") != "AS7343" or record.get("excitationMode") != "CONTINUOUS_UV":
+        raise ValueError("Wrong sensor or excitation mode")
+    on = record["uvOn"]
+    if set(on) != set(CHANNELS):
         raise ValueError("Wrong spectral channels")
-    values = [delta[k] for k in CHANNELS]
-    if any(type(v) not in (int, float) or not math.isfinite(v) or abs(v) >= 65535
+    values = [on[k] for k in CHANNELS]
+    if any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v < 65535
            for v in values):
         raise ValueError("Invalid spectral feature")
     return values
 
 class RandomForest:
     def __init__(self, model):
-        if (model.get("schema") != 1 or model.get("sensor") != "AS7343"
+        if (model.get("schema") != 2 or model.get("sensor") != "AS7343"
+                or model.get("excitationMode") != "CONTINUOUS_UV"
                 or tuple(model.get("features", ())) != FEATURES
                 or tuple(model.get("labels", ())) != LABELS):
             raise ValueError("Incompatible forest")

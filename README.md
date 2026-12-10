@@ -1,6 +1,6 @@
 # BlueGuard Buoy — autonomous POC
 
-ESP32-S3 / MicroPython, AS7343, one water pump, one UV LED, A7670C LTE with Wi-Fi fallback. No mobile pairing, ownership lifecycle, solar charging, or dependency on a mobile app. The hardware is battery powered. Device identity and HTTPS credentials authenticate telemetry, not users.
+ESP32-S3 / MicroPython, AS7343, one water pump, one continuously powered UV LED (no UV GPIO), A7670C LTE with Wi-Fi fallback. No mobile pairing, ownership lifecycle, solar charging, or dependency on a mobile app. The hardware is battery powered. Device identity and HTTPS credentials authenticate telemetry, not users.
 
 ## Run
 - Verify hardware and relay polarity before applying power. See [POC guide](docs/POC_RUNTIME.md).

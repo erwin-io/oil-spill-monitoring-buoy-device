@@ -6,12 +6,12 @@ from drivers.as7343 import CHANNELS
 from services.edge_model import RandomForest, FEATURES, LABELS, classify, load_model
 
 def candidate(approved=False):
-    return {"schema": 1, "sensor": "AS7343", "features": list(FEATURES),
+    return {"schema": 2, "sensor": "AS7343", "excitationMode": "CONTINUOUS_UV", "features": list(FEATURES),
             "labels": list(LABELS), "benchValidated": approved,
             "minConfidence": 0.8, "trees": [[[0, 50, 1, 2], [1, 0, 0], [0, 1, 0]]]}
 
 def sample(value):
-    return {"sensor": "AS7343", "fluorescence": {k: value for k in CHANNELS},
+    return {"sensor": "AS7343", "excitationMode": "CONTINUOUS_UV", "uvOn": {k: value for k in CHANNELS},
             "classification": "INCONCLUSIVE", "qualityFlags": ["FILL_NOT_VERIFIED", "MODEL_NOT_VALIDATED"]}
 
 class EdgeModelTests(unittest.TestCase):
@@ -42,3 +42,15 @@ class EdgeModelTests(unittest.TestCase):
             path = Path(folder) / "model.json"
             path.write_text(json.dumps(candidate()))
             self.assertFalse(load_model(str(path)).accepted)
+
+    def test_old_pulsed_model_rejected(self):
+        model = candidate()
+        model["schema"] = 1
+        with self.assertRaises(ValueError):
+            RandomForest(model)
+
+    def test_old_pulsed_record_rejected(self):
+        record = sample(80)
+        del record["excitationMode"]
+        self.assertEqual(classify(record, RandomForest(candidate(True)))["classification"], "INCONCLUSIVE")
+        self.assertIn("MODEL_INPUT_INVALID", record["qualityFlags"])

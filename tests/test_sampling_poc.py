@@ -20,15 +20,15 @@ class Sensor:
         assert self.state["pump"]
         if self.fail:
             raise OSError("sensor fault")
-        return {k: 20 if self.state["uv"] else 10 for k in CHANNELS}
+        return {k: 20 for k in CHANNELS}
 
 class SamplingTests(unittest.TestCase):
     def setup_cycle(self, fail=False):
         clock = Clock()
-        state = {"pump": False, "uv": False}
+        state = {"pump": False}
         sensor = Sensor(clock, state, fail)
         cycle = SamplingCycle(clock, lambda x: state.update(pump=x),
-                              lambda x: state.update(uv=x), sensor)
+                              sensor)
         return cycle, clock, state, sensor
 
     def test_window_and_raw_data(self):
@@ -37,12 +37,16 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual(clock.now, 60000)
         self.assertTrue(all(30000 <= t < 60000 for t in sensor.times))
         self.assertEqual(record["repeatCount"], 6)
-        self.assertEqual(record["fluorescence"]["f1"], 10)
+        self.assertEqual(record["uvOn"]["f1"], 20)
+        self.assertEqual(record["excitationMode"], "CONTINUOUS_UV")
+        self.assertNotIn("uvOff", record)
+        self.assertNotIn("fluorescence", record)
+        self.assertEqual(sensor.times, [30000, 35000, 40000, 45000, 50000, 55000])
         self.assertEqual(record["classification"], "INCONCLUSIVE")
-        self.assertEqual(state, {"pump": False, "uv": False})
+        self.assertEqual(state, {"pump": False})
 
     def test_fault_disables_outputs(self):
         cycle, clock, state, sensor = self.setup_cycle(True)
         with self.assertRaises(OSError):
             cycle.run()
-        self.assertEqual(state, {"pump": False, "uv": False})
+        self.assertEqual(state, {"pump": False})
