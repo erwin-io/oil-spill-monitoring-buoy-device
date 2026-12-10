@@ -1,6 +1,6 @@
-"""Train on real, labeled AS7343 JSONL records on a desktop, never the ESP32.
+"""Train on real, labeled AS7341 JSONL records on a desktop, never the ESP32.
 
-Each line contains sensor, excitationMode, uvOn, sampleGroup and label. Group by
+Each line contains sensor, excitationMode, uvOn, uvOff, fluorescence, sampleGroup and label. Group by
 independent water preparation/trial, not by cycles of the same sample.
 """
 import argparse
@@ -51,7 +51,7 @@ def main():
             else:
                 nodes.append([int(tree.feature[i]), float(tree.threshold[i]), left, right])
         trees.append(nodes)
-    model = {"schema": 2, "sensor": "AS7343", "excitationMode": "CONTINUOUS_UV",
+    model = {"schema": 3, "sensor": "AS7341", "excitationMode": "PAIRED_UV",
              "features": list(FEATURES),
              "labels": list(LABELS), "trees": trees, "minConfidence": 0.8,
              "benchValidated": False}

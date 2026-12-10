@@ -21,7 +21,7 @@ class FirstBootTests(unittest.TestCase):
         self.assertFalse(settings["hardwareVerified"])
         self.assertFalse(settings["uploadEnabled"])
         self.assertIsNone(settings["pumpActiveLow"])
-        self.assertNotIn("uvActiveLow", settings)
+        self.assertIsNone(settings["uvActiveLow"])
         self.assertGreaterEqual(len(settings["apPassword"]), 12)
         self.assertIn("SAFE_SETUP", messages[0])
         self.assertEqual(monitor.ensure_settings(self.path), settings)
@@ -37,18 +37,18 @@ class FirstBootTests(unittest.TestCase):
     def test_commission_and_preserve_on_restart(self):
         original = monitor.ensure_settings(self.path)
         with contextlib.redirect_stdout(io.StringIO()):
-            monitor.commission_hardware(True, self.path)
+            monitor.commission_hardware(True, False, self.path)
         saved = monitor.load_settings(self.path)
         self.assertTrue(saved["hardwareVerified"])
         self.assertTrue(saved["pumpActiveLow"])
-        self.assertNotIn("uvActiveLow", saved)
+        self.assertFalse(saved["uvActiveLow"])
         self.assertFalse(saved["uploadEnabled"])
         self.assertEqual(saved["apPassword"], original["apPassword"])
         self.assertEqual(monitor.load_settings(self.path), saved)
 
     def test_reject_non_boolean_polarity(self):
         with self.assertRaises(ValueError):
-            monitor.commission_hardware(1, self.path)
+            monitor.commission_hardware(1, False, self.path)
         self.assertFalse(os.path.exists(self.path))
 
     def test_bad_json_is_not_overwritten(self):
@@ -66,10 +66,12 @@ class FirstBootTests(unittest.TestCase):
 
     def test_legacy_settings_migrate_without_losing_credentials(self):
         settings = monitor.ensure_settings(self.path)
+        settings.pop("hardwareRevision")
         settings.update(hardwareVerified=True, pumpActiveLow=False, uvActiveLow=True)
         monitor.save_settings(settings, self.path)
-        migrated = monitor.load_settings(self.path)
-        self.assertNotIn("uvActiveLow", migrated)
-        self.assertFalse(migrated["pumpActiveLow"])
+        migrated = monitor.ensure_settings(self.path)
+        self.assertIsNone(migrated["uvActiveLow"])
+        self.assertIsNone(migrated["pumpActiveLow"])
+        self.assertFalse(migrated["hardwareVerified"])
         self.assertEqual(migrated["apPassword"], settings["apPassword"])
         self.assertEqual(monitor.ensure_settings(self.path), migrated)

@@ -1,14 +1,11 @@
 # BlueGuard Buoy — autonomous POC
 
-ESP32-S3 / MicroPython, AS7343, one water pump, one continuously powered UV LED (no UV GPIO), A7670C LTE with Wi-Fi fallback. No mobile pairing, ownership lifecycle, solar charging, or dependency on a mobile app. The hardware is battery powered. Device identity and HTTPS credentials authenticate telemetry, not users.
+ESP32-S3 / MicroPython, AS7341, two independent 5 V relay modules for pump and UV excitation, A7670C LTE with Wi-Fi fallback. Protected lithium-ion battery; no solar circuit. No mobile pairing or ownership lifecycle in this POC. Device identity authenticates telemetry.
 
 ## Run
-- Verify hardware and relay polarity before applying power. See [POC guide](docs/POC_RUNTIME.md).
-- Install firmware with `upload-firmware.bat` (or `python tools/deploy_firmware.py --dry-run` for manifest only).
-- First run creates a safe local configuration automatically. Verify relay polarity and commission once using the guide. Subsequent power-ons sample autonomously every 90 seconds.
-- Run offline tests: `python -m unittest discover -s tests -v`.
+- Verify hardware and both relay polarities with loads disconnected. See [POC guide](docs/POC_RUNTIME.md).
+- Install with `upload-firmware.bat` or inspect the manifest with `python tools/deploy_firmware.py --dry-run`.
+- First boot and migration require fresh commissioning; subsequent boots sample every 90 seconds.
+- Offline tests: `python -m unittest discover -s tests -v`.
 
-## Structure
-`main.py` starts `app/monitor.py`; `app/sampling.py` owns optical timing; `drivers/` contains AS7343 and LTE drivers; `services/` contains local storage, verified HTTPS, Wi-Fi and uplink; `tools/` contains deployment and factory credentials. No old pairing runtime or AS7341 model is included. AS7343 Random Forest inference and desktop training are available; no trained model is bundled. See the POC guide.
-
-API/app migration is deferred. Optical upload is disabled until the new ingestion endpoint is available. No validated oil classification or hardware readiness is claimed.
+AS7341 driver and SMUX configuration adapted from erwin-io/uti-strip-scanner, retaining upstream MIT notices. Random Forest uses eight dark-subtracted channels; no trained model bundled. Collect real labeled records before training. API/app migration is deferred; keep uploads disabled until schema 3 is supported. No validated oil classification or physical readiness is claimed.

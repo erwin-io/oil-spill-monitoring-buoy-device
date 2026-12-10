@@ -5,9 +5,9 @@ import time
 from app.runtime import SystemClock
 from app.sampling import SamplingCycle, CYCLE_MS
 from services.measurement_queue import MeasurementQueue
-from drivers.as7343 import AS7343
+from drivers.as7341 import SpectralSensor
 from services.edge_model import load_model, classify
-from config import PUMP_PIN, I2C_SDA, I2C_SCL
+from config import PUMP_PIN, UV_PIN, I2C_SDA, I2C_SCL
 
 def timestamp():
     t = time.gmtime()
@@ -40,9 +40,10 @@ def ensure_settings(path=SETTINGS_PATH):
     try:
         with open(path) as stream:
             settings = json.load(stream)
-        if isinstance(settings, dict) and "uvActiveLow" in settings:
-            # Migrate only the retired UV setting; retain pump verification and credentials.
-            del settings["uvActiveLow"]
+        if isinstance(settings, dict) and settings.get("hardwareRevision") != 3:
+            # New pins and UV relay require fresh physical commissioning.
+            settings.update(hardwareRevision=3, hardwareVerified=False,
+                            pumpActiveLow=None, uvActiveLow=None, uploadEnabled=False)
             save_settings(settings, path)
         return settings
     except OSError as exc:
@@ -51,7 +52,9 @@ def ensure_settings(path=SETTINGS_PATH):
         if not exc.args or exc.args[0] != 2:
             raise
     settings = {
+        "hardwareRevision": 3,
         "hardwareVerified": False,
+        "uvActiveLow": None,
         "pumpActiveLow": None,
         "apName": "BlueGuard-" + uid()[:8],
         "apPassword": uid(),
@@ -67,8 +70,8 @@ def validate_settings(settings):
         raise ValueError("Invalid device configuration")
     if settings.get("hardwareVerified") is not True:
         raise ValueError("Hardware verification required")
-    if type(settings.get("pumpActiveLow")) is not bool:
-        raise ValueError("Pump relay polarity must be verified")
+    if settings.get("hardwareRevision") != 3 or any(type(settings.get(k)) is not bool for k in ("pumpActiveLow", "uvActiveLow")):
+        raise ValueError("Both relay polarities must be verified")
     if not isinstance(settings.get("apName"), str) or not 1 <= len(settings["apName"].encode()) <= 32:
         raise ValueError("Invalid AP name")
     if not isinstance(settings.get("apPassword"), str) or not 12 <= len(settings["apPassword"]) <= 63:
@@ -84,17 +87,17 @@ def load_settings(path=SETTINGS_PATH):
     return validate_settings(ensure_settings(path))
 
 
-def commission_hardware(pump_active_low, path=SETTINGS_PATH):
+def commission_hardware(pump_active_low, uv_active_low, path=SETTINGS_PATH):
     """Explicit one-time confirmation after electrical bench verification.
 
     Does not touch GPIOs, start sampling, or enable cloud uploads.
     """
-    if type(pump_active_low) is not bool:
-        raise ValueError("Specify verified pump relay polarity as a boolean")
+    if type(pump_active_low) is not bool or type(uv_active_low) is not bool:
+        raise ValueError("Specify both verified relay polarities as booleans")
     settings = ensure_settings(path)
     if not isinstance(settings, dict):
         raise ValueError("Invalid device configuration")
-    settings.update(hardwareVerified=True, pumpActiveLow=pump_active_low)
+    settings.update(hardwareRevision=3, hardwareVerified=True, pumpActiveLow=pump_active_low, uvActiveLow=uv_active_low)
     validate_settings(settings)
     save_settings(settings, path)
     print("BlueGuard hardware configuration saved. Restart after safe bench setup.")
@@ -106,12 +109,12 @@ def startup_settings(path=SETTINGS_PATH, output=print):
     except (ValueError, OSError) as exc:
         output("BlueGuard | SAFE_SETUP | " + str(exc))
         output("Configuration: " + path)
-        output("No monitoring or pump GPIO initialized. External UV power is not controlled by firmware.")
+        output("No monitoring or relay GPIO initialized. Disconnect loads until verified.")
         output("One-time bench commissioning; this is not pairing.")
-        output("Disconnect pump and UV loads; verify wiring, pump relay polarity and continuous UV driver.")
+        output("Disconnect pump and UV loads; verify wiring, both relay polarities and UV current driver.")
         output("Shell: from app.monitor import commission_hardware")
-        output("Shell: commission_hardware(True) ONLY if pump relay is verified active-low.")
-        output("Use False if pump relay is verified active-high; then restart safely.")
+        output("Shell: commission_hardware(True, True) ONLY if both relays are verified active-low.")
+        output("Use False for each verified active-high relay; then restart safely.")
         return None
 
 
@@ -131,7 +134,9 @@ def run():
     import _thread
     clock = SystemClock()
     pump = relay(PUMP_PIN, settings["pumpActiveLow"])
+    uv = None
     try:
+        uv = relay(UV_PIN, settings["uvActiveLow"])
         queue = MeasurementQueue()
         boot_id = uid()
         cycle = None
@@ -146,16 +151,16 @@ def run():
             _thread.start_new_thread(worker, (clock, queue, settings))
         except Exception:
             print("Uplink unavailable; local monitoring continues")
-        print("BlueGuard autonomous optical monitoring | continuous external UV")
+        print("BlueGuard autonomous optical monitoring | paired UV")
         while True:
             start = clock.ticks_ms()
             try:
                 if cycle is None:
                     bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
-                    sensor = AS7343(bus, clock)
-                    cycle = SamplingCycle(clock, pump, sensor)
+                    sensor = SpectralSensor(bus, clock)
+                    cycle = SamplingCycle(clock, pump, sensor, uv)
                 record = classify(cycle.run(), model)
-                record.update({"schemaVersion": 2, "measurementId": uid(),
+                record.update({"schemaVersion": 3, "measurementId": uid(),
                                "measuredAt": timestamp(), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})
                 queue.save(record)
@@ -166,4 +171,8 @@ def run():
             while clock.ticks_diff(clock.ticks_ms(), start) < CYCLE_MS:
                 clock.sleep_ms(100)
     finally:
-        pump(False)
+        try:
+            if uv is not None:
+                uv(False)
+        finally:
+            pump(False)

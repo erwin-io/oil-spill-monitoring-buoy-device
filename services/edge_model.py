@@ -1,29 +1,30 @@
-"""Bounded AS7343 Random Forest inference; no bundled/fabricated model."""
+"""Bounded AS7341 Random Forest inference; no bundled/fabricated model."""
 import json
 import math
-from drivers.as7343 import CHANNELS
+from drivers.as7341 import CHANNELS
 
 MODEL_PATH = "/blueguard-random-forest.json"
 LABELS = ("NORMAL", "PETROLEUM_OIL", "INTERFERENCE")
-FEATURES = tuple("uv_on_" + channel for channel in CHANNELS)
+FEATURES = tuple("delta_" + channel for channel in CHANNELS)
 MAX_BYTES = 160000
 
 def vector(record):
-    if record.get("sensor") != "AS7343" or record.get("excitationMode") != "CONTINUOUS_UV":
+    if record.get("sensor") != "AS7341" or record.get("excitationMode") != "PAIRED_UV":
         raise ValueError("Wrong sensor or excitation mode")
-    on = record["uvOn"]
-    if set(on) != set(CHANNELS):
+    on, off, delta = record["uvOn"], record["uvOff"], record["fluorescence"]
+    if any(set(s) != set(CHANNELS) for s in (on, off, delta)):
         raise ValueError("Wrong spectral channels")
-    values = [on[k] for k in CHANNELS]
-    if any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v < 65535
-           for v in values):
-        raise ValueError("Invalid spectral feature")
-    return values
+    for k in CHANNELS:
+        if any(type(s[k]) not in (int, float) or not math.isfinite(s[k]) or not 0 <= s[k] < 65535 for s in (on, off)):
+            raise ValueError("Invalid raw spectrum")
+        if type(delta[k]) not in (int, float) or not math.isfinite(delta[k]) or abs(delta[k] - (on[k] - off[k])) > 0.001:
+            raise ValueError("Invalid fluorescence delta")
+    return [delta[k] for k in CHANNELS]
 
 class RandomForest:
     def __init__(self, model):
-        if (model.get("schema") != 2 or model.get("sensor") != "AS7343"
-                or model.get("excitationMode") != "CONTINUOUS_UV"
+        if (model.get("schema") != 3 or model.get("sensor") != "AS7341"
+                or model.get("excitationMode") != "PAIRED_UV"
                 or tuple(model.get("features", ())) != FEATURES
                 or tuple(model.get("labels", ())) != LABELS):
             raise ValueError("Incompatible forest")
