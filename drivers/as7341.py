@@ -363,33 +363,42 @@ class AS7341:
             print(selection, "is unknown in AS7341_SMUX_SELECT")
 
     def start_measure(self, selection=None):
-        """ select SMUX configuration,
-            Optionally select of change channel selection
-            prepare and start measurement
-            Note: Typically <selection> need not be specified
-                  when a series of measurements with the same
-                  channel selection is being performed.
-                  (then use channel_selection() once)
-        """
-        self._modify_reg(AS7341_CFG_0, AS7341_CFG_0_LOW_POWER, False)  # no low power
-        self.set_spectral_measurement(False)        # quiesce
-        self._write_byte(AS7341_CFG_6, AS7341_CFG_6_SMUX_CMD_WRITE) # write mode
-        if not selection == None:
-            self.channel_select(selection)
-        if self._measuremode == AS7341_CONFIG_INT_MODE_SPM:
-            self.set_smux(True)
-        elif self._measuremode == AS7341_CONFIG_INT_MODE_SYNS:
-            self.set_smux(True)
-            self.set_gpio_input(True)
-        self.set_spectral_measurement(True)
-        if self._measuremode == AS7341_CONFIG_INT_MODE_SPM:
-            for _ in range(25):
-                if self.measurement_completed():
-                    break
-                sleep_ms(10)
-            else:
-                self.set_spectral_measurement(False)
-                raise OSError("AS7341 measurement timeout")
+        """Configure SMUX before enabling ADC; wait for a fresh integration."""
+        self._set_bank(0)
+        self.set_spectral_measurement(False)
+        try:
+            self._modify_reg(AS7341_CFG_0, AS7341_CFG_0_LOW_POWER, False)
+            self._write_byte(AS7341_CFG_6, AS7341_CFG_6_SMUX_CMD_WRITE)
+            if selection is not None:
+                # Write SMUX RAM explicitly, without relying on burst auto-increment.
+                mapping = AS7341_SMUX_SELECT[selection]
+                for reg, value in enumerate(mapping):
+                    self._bus.writeto_mem(self._address, reg, bytes([value]))
+            if self._measuremode in (AS7341_MODE_SPM, AS7341_MODE_SYNS):
+                self.set_smux(True)
+                for _ in range(50):
+                    if not (self._read_byte(AS7341_ENABLE) & AS7341_ENABLE_SMUXEN):
+                        break
+                    sleep_ms(2)
+                else:
+                    raise OSError("AS7341 SMUX timeout")
+            if self._measuremode == AS7341_MODE_SYNS:
+                self.set_gpio_input(True)
+            self.set_spectral_measurement(True)
+            if self._measuremode == AS7341_MODE_SPM:
+                # Do not accept a previous AVALID immediately after starting ADC.
+                integration_ms = int(self.get_integration_time()) + 2
+                sleep_ms(integration_ms)
+                for _ in range(25):
+                    if self.measurement_completed():
+                        break
+                    sleep_ms(10)
+                else:
+                    raise OSError("AS7341 measurement timeout")
+        except Exception:
+            self.set_spectral_measurement(False)
+            self.set_smux(False)
+            raise
 
     def get_channel_data(self, channel=0):
         """ read count of a single channel (channel in range 0..5)

@@ -34,3 +34,50 @@ class DriverTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 SpectralSensor(None, None).read_spectrum()
             chip.set_spectral_measurement.assert_called_with(False)
+
+    def test_waits_for_smux_and_full_integration_before_adc_read(self):
+        from unittest.mock import Mock
+        from drivers.as7341_smux_select import AS7341_SMUX_SELECT
+        chip = AS7341.__new__(AS7341)
+        chip._measuremode = 0
+        chip._address = 0x39
+        chip._bus = Mock()
+        events = []
+        with patch.object(chip, "_set_bank"), patch.object(chip, "_modify_reg"), \
+             patch.object(chip, "_write_byte"), \
+             patch.object(chip, "set_spectral_measurement", side_effect=lambda v: events.append(("adc", v))), \
+             patch.object(chip, "set_smux", side_effect=lambda v: events.append(("smux", v))), \
+             patch.object(chip, "_read_byte", side_effect=[0x11, 0x01]), \
+             patch.object(chip, "get_integration_time", return_value=50.04), \
+             patch.object(chip, "measurement_completed", side_effect=lambda: events.append(("ready", True)) or True), \
+             patch("drivers.as7341.sleep_ms", side_effect=lambda v: events.append(("sleep", v))):
+            chip.start_measure("F1F4CN")
+        self.assertEqual(events, [("adc", False), ("smux", True), ("sleep", 2),
+                                  ("adc", True), ("sleep", 52), ("ready", True)])
+        self.assertEqual([c.args for c in chip._bus.writeto_mem.call_args_list],
+                         [(0x39, i, bytes([v])) for i, v in enumerate(AS7341_SMUX_SELECT["F1F4CN"])])
+
+    def test_smux_timeout_never_starts_adc(self):
+        chip = AS7341.__new__(AS7341)
+        chip._measuremode = 0
+        with patch.object(chip, "_set_bank"), patch.object(chip, "_modify_reg"), \
+             patch.object(chip, "_write_byte"), patch.object(chip, "set_smux") as smux, \
+             patch.object(chip, "_read_byte", return_value=0x11), \
+             patch.object(chip, "set_spectral_measurement") as adc, patch("drivers.as7341.sleep_ms"):
+            with self.assertRaisesRegex(OSError, "SMUX timeout"):
+                chip.start_measure()
+            self.assertTrue(all(c.args == (False,) for c in adc.call_args_list))
+            smux.assert_called_with(False)
+
+    def test_adc_timeout_disables_measurement(self):
+        chip = AS7341.__new__(AS7341)
+        chip._measuremode = 0
+        with patch.object(chip, "_set_bank"), patch.object(chip, "_modify_reg"), \
+             patch.object(chip, "_write_byte"), patch.object(chip, "set_smux"), \
+             patch.object(chip, "_read_byte", return_value=1), \
+             patch.object(chip, "get_integration_time", return_value=50.04), \
+             patch.object(chip, "measurement_completed", return_value=False), \
+             patch.object(chip, "set_spectral_measurement") as adc, patch("drivers.as7341.sleep_ms"):
+            with self.assertRaisesRegex(OSError, "measurement timeout"):
+                chip.start_measure()
+            adc.assert_called_with(False)
