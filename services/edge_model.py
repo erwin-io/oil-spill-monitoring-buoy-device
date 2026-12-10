@@ -1,6 +1,8 @@
 """Bounded AS7341 Random Forest inference; no bundled/fabricated model."""
+import gc
 import json
 import math
+import os
 from drivers.as7341 import CHANNELS
 from config import MEASUREMENT_SCHEMA, optical_profile
 
@@ -73,11 +75,13 @@ class RandomForest:
         return LABELS[best], confidence
 
 def load_model(path=MODEL_PATH):
-    with open(path) as stream:
-        raw = stream.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES:
+    # MicroPython read(n) allocates n bytes even for a much smaller file.
+    # Check the local file size first and parse the stream directly.
+    if os.stat(path)[6] > MAX_BYTES:
         raise ValueError("Model too large")
-    return RandomForest(json.loads(raw))
+    gc.collect()
+    with open(path) as stream:
+        return RandomForest(json.load(stream))
 
 def classify(record, model):
     # Only a separately bench-approved model may assign a classification.

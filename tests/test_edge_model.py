@@ -1,7 +1,9 @@
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from drivers.as7341 import CHANNELS
 from services.edge_model import RandomForest, FEATURES, LABELS, classify, load_model
 
@@ -72,3 +74,22 @@ class EdgeModelTests(unittest.TestCase):
         result = classify(record, RandomForest(candidate(True)))
         self.assertEqual(result["classification"], "INCONCLUSIVE")
         self.assertIn("MODEL_INPUT_INVALID", result["qualityFlags"])
+
+    def test_model_loader_does_not_request_maximum_buffer(self):
+        data = json.dumps(candidate())
+        class HeapLimitedStream(io.StringIO):
+            def read(self, size=-1):
+                if size > len(data):
+                    raise MemoryError("oversized read")
+                return super().read(size)
+        with patch("services.edge_model.os.stat", return_value=(0,) * 6 + (len(data),)), \
+             patch("builtins.open", return_value=HeapLimitedStream(data)):
+            self.assertFalse(load_model("model.json").accepted)
+
+    def test_oversized_model_rejected_before_open(self):
+        from services.edge_model import MAX_BYTES
+        with patch("services.edge_model.os.stat", return_value=(0,) * 6 + (MAX_BYTES + 1,)), \
+             patch("builtins.open") as opened:
+            with self.assertRaisesRegex(ValueError, "Model too large"):
+                load_model("model.json")
+            opened.assert_not_called()

@@ -151,6 +151,10 @@ def run():
         try:
             model = load_model()
             print("Random Forest:", "BENCH_APPROVED" if model.accepted else "NOT_VALIDATED")
+        except MemoryError:
+            import gc
+            gc.collect()
+            print("Random Forest: insufficient heap; collecting calibration data")
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             print("Random Forest: no compatible model; collecting calibration data")
         try:
