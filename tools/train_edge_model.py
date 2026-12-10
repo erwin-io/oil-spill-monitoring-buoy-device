@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from services.edge_model import FEATURES, LABELS, MAX_BYTES, RandomForest, vector
+from config import MEASUREMENT_SCHEMA, optical_profile
 
 def main():
     from sklearn.ensemble import RandomForestClassifier
@@ -51,7 +52,7 @@ def main():
             else:
                 nodes.append([int(tree.feature[i]), float(tree.threshold[i]), left, right])
         trees.append(nodes)
-    model = {"schema": 6, "sensor": "AS7341", "excitationMode": "CONTINUOUS_UV",
+    model = {"schema": MEASUREMENT_SCHEMA, "opticalProfile": optical_profile(), "sensor": "AS7341", "excitationMode": "CONTINUOUS_UV",
              "features": list(FEATURES),
              "labels": list(LABELS), "trees": trees, "minConfidence": 0.8,
              "benchValidated": False}

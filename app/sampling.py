@@ -1,6 +1,6 @@
 """Flow-through acquisition with continuous hardware-powered UV; pump fail OFF."""
 from drivers.as7341 import CHANNELS
-from config import SPECTRAL_REPEATS
+from config import SPECTRAL_REPEATS, MEASUREMENT_SCHEMA, optical_profile
 
 FILL_MS = 30000
 PUMP_MS = 60000
@@ -49,7 +49,7 @@ class SamplingCycle:
         finally:
             self.pump(False)
         on = {k: median([s[k] for s in values]) for k in CHANNELS}
-        record = {"schemaVersion": 6, "sensor": "AS7341", "excitationMode": "CONTINUOUS_UV",
+        record = {"schemaVersion": MEASUREMENT_SCHEMA, "opticalProfile": optical_profile(), "sensor": "AS7341", "excitationMode": "CONTINUOUS_UV",
                   "uvOn": on, "repeatCount": REPEATS, "classification": "INCONCLUSIVE",
                   "qualityFlags": ["FILL_NOT_VERIFIED", "UV_STATE_NOT_VERIFIED",
                                    "MODEL_NOT_VALIDATED"]}

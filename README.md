@@ -6,5 +6,5 @@ ESP32-S3 / MicroPython, AS7341, one pump relay, hardware-powered continuous UV, 
 - Deploy with `upload-firmware.bat` or inspect with `python tools/deploy_firmware.py --dry-run`.
 - One-time hardware commissioning is required; subsequent boots automatically acquire one UV-on spectrum record every 90 seconds. Optional explicit `bootMode: calibration` enables the bench terminal.
 - Offline tests: `python -m unittest discover -s tests -v`.
-- Random Forest uses eight AS7341 median UV-on visible channels F1–F8. No real trained model is bundled. Collect labeled data, train and validate independently.
-- API/mobile migration is deferred: keep uploads disabled until schemaVersion 6 is supported. No physical readiness or accuracy claim.
+- V7 uses fixed 256× gain and 200.16 ms per SMUX group; V6 records/models remain separate. Random Forest uses eight AS7341 median UV-on visible channels F1–F8. No real trained model is bundled. Collect labeled data, train and validate independently.
+- API/mobile migration is deferred: keep uploads disabled until schemaVersion 7 is supported. No physical readiness or accuracy claim.

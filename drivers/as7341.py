@@ -657,6 +657,8 @@ class AS7341:
 #
 
 
+from config import AS7341_GAIN_CODE, AS7341_ATIME, AS7341_ASTEP
+
 CHANNELS = ("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8")
 
 
@@ -667,9 +669,9 @@ class SpectralSensor:
         if not self.sensor.isconnected():
             raise OSError("AS7341 not detected")
         self.sensor.set_measure_mode(AS7341_MODE_SPM)
-        self.sensor.set_atime(29)
-        self.sensor.set_astep(599)
-        self.sensor.set_again(4)
+        self.sensor.set_atime(AS7341_ATIME)
+        self.sensor.set_astep(AS7341_ASTEP)
+        self.sensor.set_again(AS7341_GAIN_CODE)
         self.sensor.set_led_current(0)
 
     def read_spectrum(self):

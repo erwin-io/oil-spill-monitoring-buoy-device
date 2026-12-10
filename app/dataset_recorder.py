@@ -7,8 +7,8 @@ from services.edge_model import LABELS, vector
 from drivers.as7341 import CHANNELS
 
 DATA_DIR = "/data"
-DATASET = "/data/calibration_as7341_v6.jsonl"
-BASELINE = "/data/baseline_as7341_v6.jsonl"
+DATASET = "/data/calibration_as7341_v7.jsonl"
+BASELINE = "/data/baseline_as7341_v7.jsonl"
 MAX_DATASET_BYTES = 2 * 1024 * 1024
 
 def validate_text(value, name, optional=False):

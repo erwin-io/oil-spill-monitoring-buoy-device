@@ -79,6 +79,7 @@ def menu(cycle_factory, pump, autonomous, read=input, output=print):
     while True:
         try:
             pump(False)
+            output("BlueGuard V7 | AS7341 256x / 200.16 ms | continuous UV")
             output(MENU)
             cmd = read("COMMAND > ").strip().upper()
             if cmd == "Q":

@@ -86,3 +86,18 @@ class FirstBootTests(unittest.TestCase):
         self.assertFalse(migrated["hardwareVerified"])
         self.assertFalse(migrated["uploadEnabled"])
         self.assertEqual(migrated["apPassword"], settings["apPassword"])
+
+    def test_v6_optical_migration_preserves_commissioning_and_calibration(self):
+        settings = monitor.ensure_settings(self.path)
+        settings.update(hardwareRevision=6, hardwareVerified=True, pumpActiveLow=True,
+                        measurementSchema=6, bootMode="calibration", uploadEnabled=True)
+        monitor.save_settings(settings, self.path)
+        migrated = monitor.load_settings(self.path)
+        self.assertEqual(migrated["measurementSchema"], 7)
+        self.assertEqual(migrated["hardwareRevision"], 6)
+        self.assertTrue(migrated["hardwareVerified"])
+        self.assertTrue(migrated["pumpActiveLow"])
+        self.assertEqual(migrated["bootMode"], "calibration")
+        self.assertFalse(migrated["uploadEnabled"])
+        self.assertEqual(migrated["apPassword"], settings["apPassword"])
+        self.assertEqual(monitor.load_settings(self.path), migrated)

@@ -7,7 +7,7 @@ from app.sampling import SamplingCycle, CYCLE_MS
 from services.measurement_queue import MeasurementQueue
 from drivers.as7341 import SpectralSensor
 from services.edge_model import load_model, classify
-from config import PUMP_PIN, I2C_SDA, I2C_SCL
+from config import PUMP_PIN, I2C_SDA, I2C_SCL, MEASUREMENT_SCHEMA
 
 def timestamp():
     t = time.gmtime()
@@ -45,6 +45,11 @@ def ensure_settings(path=SETTINGS_PATH):
             settings.update(hardwareRevision=6, hardwareVerified=False,
                             pumpActiveLow=None, uploadEnabled=False)
             settings.pop("uvActiveLow", None)
+            settings["measurementSchema"] = MEASUREMENT_SCHEMA
+            save_settings(settings, path)
+        elif isinstance(settings, dict) and settings.get("measurementSchema") != MEASUREMENT_SCHEMA:
+            # Optical-only migration: preserve electrical commissioning and calibration mode.
+            settings.update(measurementSchema=MEASUREMENT_SCHEMA, uploadEnabled=False)
             save_settings(settings, path)
         return settings
     except OSError as exc:
@@ -54,6 +59,7 @@ def ensure_settings(path=SETTINGS_PATH):
             raise
     settings = {
         "hardwareRevision": 6,
+        "measurementSchema": MEASUREMENT_SCHEMA,
         "hardwareVerified": False,
         "pumpActiveLow": None,
         "apName": "BlueGuard-" + uid()[:8],
@@ -152,7 +158,7 @@ def run():
             _thread.start_new_thread(worker, (clock, queue, settings, lambda: stopped[0]))
         except Exception:
             print("Uplink unavailable; local monitoring continues")
-        print("BlueGuard autonomous AS7341 monitoring | 90-second cycle | continuous UV (hardware-powered)")
+        print("BlueGuard V7 AS7341 monitoring | 256x / 200.16 ms | 90-second cycle | continuous UV (hardware-powered)")
         while True:
             start = clock.ticks_ms()
             try:
@@ -161,7 +167,7 @@ def run():
                     sensor = SpectralSensor(bus, clock)
                     cycle = SamplingCycle(clock, pump, sensor)
                 record = classify(cycle.run(), model)
-                record.update({"schemaVersion": 6, "measurementId": uid(),
+                record.update({"measurementId": uid(),
                                "measuredAt": timestamp(), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})
                 queue.save(record)

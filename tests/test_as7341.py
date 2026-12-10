@@ -21,6 +21,9 @@ class DriverTests(unittest.TestCase):
             chip.get_overflow_count.return_value = 18000
             chip.get_spectral_data.side_effect = [(1,2,3,4,9,10), (5,6,7,8,9,10)]
             sensor = SpectralSensor(None, None)
+            chip.set_again.assert_called_once_with(9)
+            chip.set_atime.assert_called_once_with(119)
+            chip.set_astep.assert_called_once_with(599)
             self.assertEqual(sensor.read_spectrum(), dict(zip(CHANNELS, range(1,9))))
             self.assertEqual([c.args[0] for c in chip.start_measure.call_args_list], ["F1F4CN", "F5F8CN"])
             chip.set_spectral_measurement.assert_called_with(False)

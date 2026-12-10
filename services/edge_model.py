@@ -2,15 +2,18 @@
 import json
 import math
 from drivers.as7341 import CHANNELS
+from config import MEASUREMENT_SCHEMA, optical_profile
 
-MODEL_PATH = "/blueguard-random-forest-v6.json"
+MODEL_PATH = "/blueguard-random-forest-v7.json"
 LABELS = ("NORMAL", "PETROLEUM_OIL", "INTERFERENCE")
 FEATURES = tuple("uvOn_" + channel for channel in CHANNELS)
 MAX_BYTES = 160000
 
 def vector(record):
-    if record.get("schemaVersion") != 6 or record.get("sensor") != "AS7341" or record.get("excitationMode") != "CONTINUOUS_UV":
+    if record.get("schemaVersion") != MEASUREMENT_SCHEMA or record.get("sensor") != "AS7341" or record.get("excitationMode") != "CONTINUOUS_UV":
         raise ValueError("Wrong sensor or excitation mode")
+    if record.get("opticalProfile") != optical_profile():
+        raise ValueError("Incompatible optical profile")
     if any(k in record for k in ("uvOff", "rawUvOff", "fluorescence")):
         raise ValueError("Paired spectra are incompatible")
     on = record["uvOn"]
@@ -23,8 +26,9 @@ def vector(record):
 
 class RandomForest:
     def __init__(self, model):
-        if (model.get("schema") != 6 or model.get("sensor") != "AS7341"
+        if (model.get("schema") != MEASUREMENT_SCHEMA or model.get("sensor") != "AS7341"
                 or model.get("excitationMode") != "CONTINUOUS_UV"
+                or model.get("opticalProfile") != optical_profile()
                 or tuple(model.get("features", ())) != FEATURES
                 or tuple(model.get("labels", ())) != LABELS):
             raise ValueError("Incompatible forest")
