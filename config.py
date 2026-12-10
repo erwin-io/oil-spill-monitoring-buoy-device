@@ -4,3 +4,8 @@ UV_PIN = 13
 I2C_SDA = 8
 I2C_SCL = 9
 A7670C_CONFIG = {"uart_id": 1, "tx_pin": 17, "rx_pin": 18, "baudrate": 115200}
+
+# Every training row and production prediction uses the same five-spectrum median.
+SPECTRAL_REPEATS = 5
+DEFAULT_RECORD_COUNT = 30
+MAX_RECORD_COUNT = 30

@@ -14,10 +14,10 @@ commission_hardware(True, True)
 True means active-low; False means active-high. Do not copy example blindly. Restart only after bench verification.
 
 ## Acquisition
-Every 90 seconds: UV off, pump 30 s, pump off, settle 2 s, collect five dark spectra, UV on, stabilize 1 s, collect five lit spectra, UV off. Median per F1–F8 channel, signed lit minus dark values. AS7341 atime 29, astep 599, gain code 4, onboard LED off. These settings require calibration. The firmware attempts to disable both relays on errors; hardware fail-off and UV enclosure are mandatory. Fill and UV state are not independently sensed. No saturation or failed readings are accepted.
+In autonomous mode every 90 seconds: UV off, pump 30 s, pump off, settle 2 s, collect five dark spectra, UV on, stabilize 1 s, collect five lit spectra, UV off. Median per F1–F8 channel, signed lit minus dark values. AS7341 atime 29, astep 599, gain code 4, onboard LED off. These settings require calibration. The firmware attempts to disable both relays on errors; hardware fail-off and UV enclosure are mandatory. Fill and UV state are not independently sensed. No saturation or failed readings are accepted.
 
 ## Training and calibration
-Copy saved JSON records from /measurements to a desktop JSONL file; each line must include real ground-truth label NORMAL, PETROLEUM_OIL or INTERFERENCE and sampleGroup identifying an independent preparation. Include clean water, non-oil interferences and known oil samples at different concentrations, with manual cleaning and appropriate lab safety. Do not use UTI weights or synthetic samples as calibration evidence.
+Use C to save /data/calibration_data.jsonl and copy it to the desktop; each line includes real ground-truth label NORMAL, PETROLEUM_OIL or INTERFERENCE and sampleGroup identifying an independent preparation. Include clean water, non-oil interferences and known oil samples at different concentrations, with manual cleaning and appropriate lab safety. Do not use UTI weights or synthetic samples as calibration evidence.
 ```shell
 python -m pip install scikit-learn
 python tools/train_edge_model.py labeled-samples.jsonl blueguard-random-forest.json
@@ -26,3 +26,13 @@ Group-held-out validation, 24 bounded trees, eight signed delta features. Export
 
 ## Uplink
 Existing LTE-first/Wi-Fi fallback, HTTPS identity, bounded 256-record flash queue and acknowledgments retained. Keep uploadEnabled false until API accepts schemaVersion 3: sensor AS7341, excitationMode PAIRED_UV, uvOn, uvOff, fluorescence, repeatCount, classification, qualityFlags and existing metadata. Preserve or archive old records without reinterpretation. API and mobile changes are outside this commit. Export queue before it fills; it does not silently overwrite records.
+
+## USB bench terminal
+After commissioning, default startup is a blocking USB serial menu with both outputs OFF. H reads AS7341 with UV OFF and optionally commands one relay for one second after explicit confirmation. It does not verify water flow or UV power. B records a full baseline acquisition to /data/baseline_data.jsonl; review dark and lit counts manually. C records 1–30 full production-equivalent acquisitions (default 30), each with five dark and five lit raw spectra plus medians, signed deltas and ground-truth metadata. Each row takes at least 33 seconds and uses a full pump cycle; 30 rows take at least 16.5 minutes plus sensor time. Use 1–3 rows for first bench checks. Use the same independent sample ID for technical repeats, distinct IDs only for truly independent preparations. P evaluates an unseen sample; unapproved candidate scores are displayed but classification remains INCONCLUSIVE. A enters autonomous monitoring after confirmation. Ctrl+C interrupts active commands and returns to menu; S is an idle menu stop, not an asynchronous emergency stop. Q exits to REPL. A can be entered once per boot because its uplink worker may still be shutting down after cancellation. Hardware power cutoff is required for emergencies. No bench mode starts uploads.
+
+Canonical dataset is JSONL for direct training and raw spectrum retention. Copy /data/calibration_data.jsonl using mpremote or Thonny. Export readable CSV on the PC:
+```shell
+python tools/export_calibration_csv.py calibration_data.jsonl calibration_data.csv
+python tools/train_edge_model.py calibration_data.jsonl blueguard-random-forest.json
+```
+Each dataset file is limited to 2 MiB and never silently overwritten. Archive before it fills; back up before flashing. For unattended field boot only, after successful physical validation and independent model approval, set bootMode to autonomous in /blueguard-poc.json (preserve other settings); remove that field to restore menu boot. Keep uploadEnabled false until API schema 3 support exists.

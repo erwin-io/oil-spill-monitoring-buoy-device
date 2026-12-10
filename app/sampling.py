@@ -1,10 +1,11 @@
 """Paired dark and UV spectra after pumping; fail OFF on every exit."""
 from drivers.as7341 import CHANNELS
+from config import SPECTRAL_REPEATS
 
 FILL_MS = 30000
 SETTLE_MS = 2000
 UV_SETTLE_MS = 1000
-REPEATS = 5
+REPEATS = SPECTRAL_REPEATS
 CYCLE_MS = 90000
 
 def median(values):
@@ -24,7 +25,7 @@ class SamplingCycle:
     def __init__(self, clock, pump, sensor, uv):
         self.clock, self.pump, self.sensor, self.uv = clock, pump, sensor, uv
 
-    def run(self):
+    def run(self, include_raw=False):
         try:
             self.uv(False)
             self.pump(True)
@@ -43,8 +44,12 @@ class SamplingCycle:
         off = {k: median([s[k] for s in dark]) for k in CHANNELS}
         on = {k: median([s[k] for s in lit]) for k in CHANNELS}
         delta = {k: on[k] - off[k] for k in CHANNELS}
-        return {"sensor": "AS7341", "excitationMode": "PAIRED_UV",
+        record = {"sensor": "AS7341", "excitationMode": "PAIRED_UV",
                 "uvOn": on, "uvOff": off, "fluorescence": delta,
                 "repeatCount": REPEATS, "classification": "INCONCLUSIVE",
                 "qualityFlags": ["FILL_NOT_VERIFIED", "UV_STATE_NOT_VERIFIED",
                                  "MODEL_NOT_VALIDATED"]}
+        if include_raw:
+            record["rawUvOff"] = dark
+            record["rawUvOn"] = lit
+        return record

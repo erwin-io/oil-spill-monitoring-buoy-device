@@ -21,7 +21,7 @@ def upload_one(queue, identity, transport):
         queue.acknowledge(path)
     return status
 
-def worker(clock, queue, settings):
+def worker(clock, queue, settings, should_stop=lambda: False):
     wifi = WifiSetup(settings["apName"], settings["apPassword"])
     cellular = None
     route = None
@@ -31,7 +31,7 @@ def worker(clock, queue, settings):
     def due(last, interval):
         return last is None or clock.ticks_diff(clock.ticks_ms(), last) >= interval
 
-    while True:
+    while not should_stop():
         try:
             if route == "LTE" and not cellular.ppp.isconnected():
                 cellular.disconnect()
@@ -97,3 +97,12 @@ def worker(clock, queue, settings):
             route, synced = None, False
             clock.sleep_ms(5000)
         clock.sleep_ms(1000)
+
+    # Release interfaces after a requested stop (network calls can take time).
+    if cellular is not None:
+        try:
+            cellular.disconnect()
+        except Exception:
+            pass
+    wifi.close()
+    wifi.sta.active(False)

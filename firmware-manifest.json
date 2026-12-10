@@ -1,10 +1,12 @@
 {
   "schemaVersion": 1,
-  "note": "Autonomous POC runtime only",
+  "note": "Bench and autonomous POC runtime",
   "files": [
     "boot.py",
     "config.py",
     "app/__init__.py",
+    "app/dataset_recorder.py",
+    "app/terminal.py",
     "app/monitor.py",
     "app/runtime.py",
     "app/sampling.py",

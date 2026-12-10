@@ -126,6 +126,7 @@ def relay(pin_number, active_low):
 
 
 def run():
+    """Existing autonomous runtime; entered explicitly or by deployment boot mode."""
     # No hardware or networking initialization until verified settings exist.
     settings = startup_settings()
     if settings is None:
@@ -135,6 +136,7 @@ def run():
     clock = SystemClock()
     pump = relay(PUMP_PIN, settings["pumpActiveLow"])
     uv = None
+    stopped = [False]
     try:
         uv = relay(UV_PIN, settings["uvActiveLow"])
         queue = MeasurementQueue()
@@ -148,7 +150,7 @@ def run():
             print("Random Forest: no compatible model; collecting calibration data")
         try:
             from services.uplink import worker
-            _thread.start_new_thread(worker, (clock, queue, settings))
+            _thread.start_new_thread(worker, (clock, queue, settings, lambda: stopped[0]))
         except Exception:
             print("Uplink unavailable; local monitoring continues")
         print("BlueGuard autonomous optical monitoring | paired UV")
@@ -171,6 +173,7 @@ def run():
             while clock.ticks_diff(clock.ticks_ms(), start) < CYCLE_MS:
                 clock.sleep_ms(100)
     finally:
+        stopped[0] = True
         try:
             if uv is not None:
                 uv(False)
