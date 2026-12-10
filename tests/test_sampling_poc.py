@@ -49,16 +49,16 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual(record["excitationMode"], "CONTINUOUS_UV")
         self.assertEqual(len(record["rawUvOn"]), 5)
         self.assertEqual(record["classification"], "INCONCLUSIVE")
-        self.assertEqual(state, {"pump": False, "uv": False})
+        self.assertEqual(state, {"pump": False, "uv": True})
 
     def test_fault_disables_pump_only(self):
         cycle, _, state = self.setup_cycle(True)
         with self.assertRaises(OSError):
             cycle.run()
-        self.assertEqual(state, {"pump": False, "uv": False})
+        self.assertEqual(state, {"pump": False, "uv": True})
 
     def test_slow_spectrum_rejects_cycle(self):
         cycle, _, state = self.setup_cycle(slow=True)
         with self.assertRaises(ValueError):
             cycle.run()
-        self.assertEqual(state, {"pump": False, "uv": False})
+        self.assertEqual(state, {"pump": False, "uv": True})
