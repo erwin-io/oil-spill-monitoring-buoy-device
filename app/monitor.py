@@ -27,7 +27,10 @@ def save_settings(settings, path=SETTINGS_PATH):
     tmp = path + ".tmp"
     with open(tmp, "w") as stream:
         json.dump(settings, stream)
-    os.rename(tmp, path)
+    if hasattr(os, "replace"):
+        os.replace(tmp, path)
+    else:
+        os.rename(tmp, path)
     if hasattr(os, "sync"):
         os.sync()
 
