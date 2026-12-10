@@ -12,13 +12,10 @@
     "drivers/a7670c_ppp.py",
     "drivers/as7341.py",
     "drivers/modem_a7670c.py",
-    "drivers/physical_pair_button.py",
     "drivers/unbound.py",
     "services/__init__.py",
     "services/api_client.py",
     "services/calibration.py",
-    "services/cellular_runtime.py",
-    "services/cloud_pairing.py",
     "services/contracts.py",
     "services/device_identity.py",
     "services/edge_model.py",
@@ -28,6 +25,12 @@
     "services/provisioning.py",
     "services/telemetry.py",
     "services/verified_https.py",
+    "drivers/as7343.py",
+    "app/sampling.py",
+    "services/measurement_queue.py",
+    "services/wifi_setup.py",
+    "services/uplink.py",
+    "app/monitor.py",
     "main.py"
   ]
 }

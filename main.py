@@ -98,7 +98,8 @@ if __name__ == "__main__":
     try:
         import sys
         if sys.implementation.name == "micropython":
-            serve_forever()
+            from app.monitor import run as monitor
+            monitor()
         else:
             print("BlueGuard Buoy | " + run()["state"])
     except Exception:
