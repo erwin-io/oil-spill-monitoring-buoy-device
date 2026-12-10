@@ -5,21 +5,19 @@ def run_terminal():
     from app.monitor import startup_settings, relay, run
     from app.runtime import SystemClock
     from app.sampling import SamplingCycle
-    from app.terminal import menu, off
+    from app.terminal import menu
     from drivers.as7341 import SpectralSensor
-    from config import PUMP_PIN, UV_PIN, I2C_SDA, I2C_SCL
+    from config import PUMP_PIN, I2C_SDA, I2C_SCL
     from machine import I2C, Pin
     settings = startup_settings()
     if settings is None:
         return
     pump = relay(PUMP_PIN, settings["pumpActiveLow"])
-    uv = None
     try:
-        uv = relay(UV_PIN, settings["uvActiveLow"])
         clock = SystemClock()
         def cycle_factory():
             bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
-            return SamplingCycle(clock, pump, SpectralSensor(bus, clock), uv)
+            return SamplingCycle(clock, pump, SpectralSensor(bus, clock))
         started = [False]
         def autonomous():
             if started[0]:
@@ -27,12 +25,9 @@ def run_terminal():
                 return
             started[0] = True
             run()
-        menu(cycle_factory, pump, uv, autonomous)
+        menu(cycle_factory, pump, autonomous)
     finally:
-        if uv is None:
-            pump(False)
-        else:
-            off(pump, uv)
+        pump(False)
 
 if __name__ == "__main__":
     if sys.implementation.name == "micropython":

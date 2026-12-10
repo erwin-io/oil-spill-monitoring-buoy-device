@@ -1,5 +1,5 @@
 import unittest
-from app.sampling import SamplingCycle, DARK_TIMES, LIT_TIMES
+from app.sampling import SamplingCycle, LIT_TIMES
 from drivers.as7341 import CHANNELS
 
 class Clock:
@@ -19,7 +19,7 @@ class Sensor:
     def read_spectrum(self):
         assert self.state["pump"]
         self.reads.append((self.clock.now, self.state["uv"]))
-        if self.fail and self.state["uv"]:
+        if self.fail:
             raise OSError("sensor fault")
         self.clock.sleep_ms(1800 if self.slow else 150)
         return {k: 30 if self.state["uv"] else 10 for k in CHANNELS}
@@ -27,28 +27,31 @@ class Sensor:
 class SamplingTests(unittest.TestCase):
     def setup_cycle(self, fail=False, slow=False):
         clock = Clock()
-        state = {"pump": False, "uv": False}
+        state = {"pump": False, "uv": True}
         sensor = Sensor(state, clock, fail, slow)
         cycle = SamplingCycle(clock, lambda x: state.update(pump=x),
-                              sensor, lambda x: state.update(uv=x))
+                              sensor)
         return cycle, clock, state
 
-    def test_paired_spectra_while_pumping(self):
+    def test_continuous_uv_spectra_while_pumping(self):
         cycle, clock, state = self.setup_cycle()
         record = cycle.run(include_raw=True)
         self.assertEqual(clock.now, 60000)
         self.assertEqual(cycle.sensor.reads,
-                         [(t, False) for t in DARK_TIMES] + [(t, True) for t in LIT_TIMES])
-        self.assertEqual(record["fluorescence"]["f1"], 20)
+                         [(t, True) for t in LIT_TIMES])
+        self.assertEqual(record["uvOn"]["f1"], 30)
         self.assertEqual(record["sensor"], "AS7341")
-        self.assertEqual(record["schemaVersion"], 5)
-        self.assertEqual(len(record["fluorescence"]), 8)
+        self.assertEqual(record["schemaVersion"], 6)
+        self.assertEqual(len(record["uvOn"]), 8)
         self.assertEqual(record["repeatCount"], 5)
+        self.assertNotIn("uvOff", record)
+        self.assertNotIn("fluorescence", record)
+        self.assertEqual(record["excitationMode"], "CONTINUOUS_UV")
         self.assertEqual(len(record["rawUvOn"]), 5)
         self.assertEqual(record["classification"], "INCONCLUSIVE")
         self.assertEqual(state, {"pump": False, "uv": False})
 
-    def test_fault_disables_both_outputs(self):
+    def test_fault_disables_pump_only(self):
         cycle, _, state = self.setup_cycle(True)
         with self.assertRaises(OSError):
             cycle.run()

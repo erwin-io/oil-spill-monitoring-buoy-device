@@ -11,9 +11,9 @@ from services.edge_model import vector
 def export(source, destination):
     fields = ["sampleGroup", "label", "waterType", "oilType", "concentrationNote",
               "sampleNumber", "repeatCount"]
-    spectral = [prefix + "_" + k for prefix in ("uvOff", "uvOn", "fluorescence") for k in CHANNELS]
+    spectral = [prefix + "_" + k for prefix in ("uvOn",) for k in CHANNELS]
     with destination.open("w", newline="", encoding="utf-8") as out:
-        writer = csv.DictWriter(out, fieldnames=fields + spectral + ["rawUvOff", "rawUvOn"])
+        writer = csv.DictWriter(out, fieldnames=fields + spectral + ["rawUvOn"])
         writer.writeheader()
         with source.open(encoding="utf-8") as stream:
             for line in stream:
@@ -26,10 +26,10 @@ def export(source, destination):
                 for k in fields:
                     if isinstance(row[k], str) and row[k].startswith(("=", "+", "-", "@", "\t", "\r")):
                         row[k] = "'" + row[k]
-                for prefix in ("uvOff", "uvOn", "fluorescence"):
+                for prefix in ("uvOn",):
                     for k in CHANNELS:
                         row[prefix + "_" + k] = record[prefix][k]
-                for k in ("rawUvOff", "rawUvOn"):
+                for k in ("rawUvOn",):
                     row[k] = json.dumps(record.get(k, []))
                 writer.writerow(row)
 

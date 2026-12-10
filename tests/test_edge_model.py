@@ -6,12 +6,12 @@ from drivers.as7341 import CHANNELS
 from services.edge_model import RandomForest, FEATURES, LABELS, classify, load_model
 
 def candidate(approved=False):
-    return {"schema": 5, "sensor": "AS7341", "excitationMode": "PAIRED_UV", "features": list(FEATURES),
+    return {"schema": 6, "sensor": "AS7341", "excitationMode": "CONTINUOUS_UV", "features": list(FEATURES),
             "labels": list(LABELS), "benchValidated": approved,
             "minConfidence": 0.8, "trees": [[[0, 50, 1, 2], [1, 0, 0], [0, 1, 0]]]}
 
 def sample(value):
-    return {"schemaVersion": 5, "sensor": "AS7341", "excitationMode": "PAIRED_UV", "uvOn": {k: value for k in CHANNELS}, "uvOff": {k: 0 for k in CHANNELS}, "fluorescence": {k: value for k in CHANNELS},
+    return {"schemaVersion": 6, "sensor": "AS7341", "excitationMode": "CONTINUOUS_UV", "uvOn": {k: value for k in CHANNELS},
             "classification": "INCONCLUSIVE", "qualityFlags": ["FILL_NOT_VERIFIED", "MODEL_NOT_VALIDATED"]}
 
 class EdgeModelTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class EdgeModelTests(unittest.TestCase):
 
     def test_old_pulsed_model_rejected(self):
         model = candidate()
-        model["schema"] = 4
+        model["schema"] = 5
         with self.assertRaises(ValueError):
             RandomForest(model)
 
@@ -57,7 +57,7 @@ class EdgeModelTests(unittest.TestCase):
 
     def test_previous_as7341_dataset_schema_rejected(self):
         record = sample(80)
-        record["schemaVersion"] = 3
+        record["schemaVersion"] = 5
         result = classify(record, RandomForest(candidate(True)))
         self.assertEqual(result["classification"], "INCONCLUSIVE")
         self.assertIn("MODEL_INPUT_INVALID", result["qualityFlags"])

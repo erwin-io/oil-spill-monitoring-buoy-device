@@ -3,28 +3,28 @@ import json
 import math
 from drivers.as7341 import CHANNELS
 
-MODEL_PATH = "/blueguard-random-forest.json"
+MODEL_PATH = "/blueguard-random-forest-v6.json"
 LABELS = ("NORMAL", "PETROLEUM_OIL", "INTERFERENCE")
-FEATURES = tuple("delta_" + channel for channel in CHANNELS)
+FEATURES = tuple("uvOn_" + channel for channel in CHANNELS)
 MAX_BYTES = 160000
 
 def vector(record):
-    if record.get("schemaVersion") != 5 or record.get("sensor") != "AS7341" or record.get("excitationMode") != "PAIRED_UV":
+    if record.get("schemaVersion") != 6 or record.get("sensor") != "AS7341" or record.get("excitationMode") != "CONTINUOUS_UV":
         raise ValueError("Wrong sensor or excitation mode")
-    on, off, delta = record["uvOn"], record["uvOff"], record["fluorescence"]
-    if any(set(s) != set(CHANNELS) for s in (on, off, delta)):
+    if any(k in record for k in ("uvOff", "rawUvOff", "fluorescence")):
+        raise ValueError("Paired spectra are incompatible")
+    on = record["uvOn"]
+    if set(on) != set(CHANNELS):
         raise ValueError("Wrong spectral channels")
     for k in CHANNELS:
-        if any(type(s[k]) not in (int, float) or not math.isfinite(s[k]) or not 0 <= s[k] < 65535 for s in (on, off)):
+        if type(on[k]) not in (int, float) or not math.isfinite(on[k]) or not 0 <= on[k] < 65535:
             raise ValueError("Invalid raw spectrum")
-        if type(delta[k]) not in (int, float) or not math.isfinite(delta[k]) or abs(delta[k] - (on[k] - off[k])) > 0.001:
-            raise ValueError("Invalid fluorescence delta")
-    return [delta[k] for k in CHANNELS]
+    return [on[k] for k in CHANNELS]
 
 class RandomForest:
     def __init__(self, model):
-        if (model.get("schema") != 5 or model.get("sensor") != "AS7341"
-                or model.get("excitationMode") != "PAIRED_UV"
+        if (model.get("schema") != 6 or model.get("sensor") != "AS7341"
+                or model.get("excitationMode") != "CONTINUOUS_UV"
                 or tuple(model.get("features", ())) != FEATURES
                 or tuple(model.get("labels", ())) != LABELS):
             raise ValueError("Incompatible forest")

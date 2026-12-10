@@ -8,31 +8,24 @@ from services.edge_model import load_model, classify, LABELS
 
 MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\n"
         "P = Prediction test\nA = Autonomous monitoring\n"
-        "H = Hardware diagnostics\nS = Stop / outputs OFF\nQ = Exit to REPL")
-
-def off(pump, uv):
-    try:
-        uv(False)
-    finally:
-        pump(False)
+        "H = Hardware diagnostics\nS = Stop / pump OFF\nQ = Exit to REPL")
 
 def diagnostic(cycle, read=input, output=print):
-    output("AS7341 dark reading: " + json.dumps(spectrum(cycle.sensor)))
-    output("Relay checks require rated supply, primed pump and enclosed UV.")
-    choice = read("PUMP / UV / SKIP > ").strip().upper()
+    output("AS7341 spectrum (UV hardware-powered): " + json.dumps(spectrum(cycle.sensor)))
+    output("Pump check requires rated supply and primed pump. UV remains on until main power is cut.")
+    choice = read("PUMP / SKIP > ").strip().upper()
     if choice == "SKIP":
         return
-    if choice not in ("PUMP", "UV"):
+    if choice != "PUMP":
         raise ValueError("Unknown diagnostic")
     if read("Confirm safe physical setup (YES) > ").strip() != "YES":
         return
-    selected = cycle.pump if choice == "PUMP" else cycle.uv
     try:
-        selected(True)
+        cycle.pump(True)
         cycle.clock.sleep_ms(1000)
     finally:
-        off(cycle.pump, cycle.uv)
-    output("One-second relay command complete; verify physical response manually.")
+        cycle.pump(False)
+    output("One-second pump command complete; verify physical response manually.")
 
 def baseline(cycle, read=input, output=print, save=None):
     kind = read("Reference (CLEAN_FRESHWATER/CLEAN_SEAWATER/KNOWN_OIL) > ").strip().upper()
@@ -50,7 +43,7 @@ def baseline(cycle, read=input, output=print, save=None):
     else:
         save(record)
     output(json.dumps(record))
-    output("Baseline saved; review raw counts and fluorescence manually. Not an automatic calibration pass.")
+    output("Baseline saved; review raw UV-on counts manually. Not an automatic calibration pass.")
 
 def calibration(cycle, read=input, output=print, save=append_record):
     group = read("Independent sample preparation ID > ")
@@ -79,19 +72,19 @@ def prediction(cycle, read=input, output=print, loader=load_model):
                        "candidateLabel": label, "modelScore": score,
                        "benchValidated": model.accepted,
                        "qualityFlags": record["qualityFlags"],
-                       "fluorescence": record["fluorescence"]}))
+                       "uvOn": record["uvOn"]}))
     output("Model score is not measured accuracy; unapproved candidates are experimental only.")
 
-def menu(cycle_factory, pump, uv, autonomous, read=input, output=print):
+def menu(cycle_factory, pump, autonomous, read=input, output=print):
     while True:
         try:
-            off(pump, uv)
+            pump(False)
             output(MENU)
             cmd = read("COMMAND > ").strip().upper()
             if cmd == "Q":
                 return
             if cmd == "S":
-                output("STOPPED; outputs commanded OFF")
+                output("STOPPED; pump OFF; UV remains hardware-powered")
                 continue
             if cmd == "A":
                 if read("Confirm autonomous operation is safe (YES) > ").strip() == "YES":
@@ -104,10 +97,10 @@ def menu(cycle_factory, pump, uv, autonomous, read=input, output=print):
                 continue
             actions[cmd](cycle_factory(), read, output)
         except KeyboardInterrupt:
-            output("STOPPED; outputs commanded OFF")
+            output("STOPPED; pump OFF; UV remains hardware-powered")
         except EOFError:
             return
         except Exception as exc:
             output("Operation failed: " + type(exc).__name__ + ": " + str(exc))
         finally:
-            off(pump, uv)
+            pump(False)

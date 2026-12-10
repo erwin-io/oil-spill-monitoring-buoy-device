@@ -3,7 +3,7 @@ import json
 import os
 
 class MeasurementQueue:
-    def __init__(self, folder="/measurements-v5", limit=256):
+    def __init__(self, folder="/measurements-v6", limit=256):
         self.folder, self.limit = folder, limit
         try:
             os.mkdir(folder)

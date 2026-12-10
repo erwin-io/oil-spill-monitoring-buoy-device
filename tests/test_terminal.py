@@ -16,10 +16,9 @@ class Sensor:
 
 class TerminalTests(unittest.TestCase):
     def setUp(self):
-        self.state = {"pump": False, "uv": False}
+        self.state = {"pump": False, "uv": True}
         self.pump = lambda v: self.state.update(pump=v)
-        self.uv = lambda v: self.state.update(uv=v)
-        self.cycle = SamplingCycle(Clock(), self.pump, Sensor(self.state), self.uv)
+        self.cycle = SamplingCycle(Clock(), self.pump, Sensor(self.state))
     def reader(self, *answers):
         it = iter(answers)
         return lambda _: next(it)
@@ -31,8 +30,8 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(rows[1]["sampleGroup"], "batch1")
         self.assertEqual(rows[1]["sampleNumber"], 2)
         self.assertEqual(len(rows[0]["rawUvOn"]), 5)
-        self.assertEqual(rows[0]["fluorescence"]["f1"], 15)
-        self.assertEqual(self.state, {"pump": False, "uv": False})
+        self.assertEqual(rows[0]["uvOn"]["f1"], 20)
+        self.assertEqual(self.state, {"pump": False, "uv": True})
         with tempfile.TemporaryDirectory() as d:
             path = str(Path(d) / "data.jsonl")
             append_record(rows[0], path, d)
@@ -55,22 +54,23 @@ class TerminalTests(unittest.TestCase):
                     lambda _: None, rows.append)
         self.assertEqual(rows, [])
     def test_diagnostic_requires_confirmation(self):
-        diagnostic(self.cycle, self.reader("UV", "NO"), lambda _: None)
-        self.assertFalse(self.state["uv"])
+        diagnostic(self.cycle, self.reader("PUMP", "NO"), lambda _: None)
+        self.assertFalse(self.state["pump"])
+        self.assertTrue(self.state["uv"])
     def test_stop_and_quit(self):
         called = []
         self.pump(True)
-        menu(lambda: self.cycle, self.pump, self.uv, lambda: called.append(True),
+        menu(lambda: self.cycle, self.pump, lambda: called.append(True),
              self.reader("S", "Q"), lambda _: None)
         self.assertEqual(called, [])
-        self.assertEqual(self.state, {"pump": False, "uv": False})
+        self.assertEqual(self.state, {"pump": False, "uv": True})
     def test_ctrl_c_returns_to_menu(self):
         def stop():
-            self.uv(True)
+            self.pump(True)
             raise KeyboardInterrupt()
-        menu(lambda: self.cycle, self.pump, self.uv, stop,
+        menu(lambda: self.cycle, self.pump, stop,
              self.reader("A", "YES", "Q"), lambda _: None)
-        self.assertEqual(self.state, {"pump": False, "uv": False})
+        self.assertEqual(self.state, {"pump": False, "uv": True})
     def test_unapproved_prediction_never_classifies(self):
         class Model:
             accepted = False
