@@ -9,11 +9,15 @@ Provisional GPIO: pump relay 4, UV relay 21, AS7343 SDA 8/SCL 9, A7670C UART1 TX
 0–30 s pump only; no readings. 30–60 s pump continues; six target UV-OFF/UV-ON pairs every 5 s with 200 ms dark and 250 ms excitation settling, sensor timeout margin. 60–90 s pump and UV OFF; store result and wait. Repeats automatically regardless of connectivity. Actual fill time and bubbles must be checked at low battery voltage; there is no fill sensor. Failed or saturated spectra must not be treated as oil readings. Paired background subtraction and median signed channel differences are not clean-water calibration. Bench-calibrate with independently verified clean water and known oils/interferences under identical optical settings; do not reuse AS7341 model. Current classification remains INCONCLUSIVE, with quality flags, until calibration and classification are validated. No ppm or accuracy claims.
 
 ## Configuration
-Create /blueguard-poc.json on the device, not Git:
-```json
-{"hardwareVerified":false,"pumpActiveLow":true,"uvActiveLow":true,"apName":"BlueGuard-DEVICE","apPassword":"REPLACE-UNIQUE-PASSWORD","apn":"internet","uploadEnabled":false}
+First boot automatically creates /blueguard-poc.json on device flash, with hardwareVerified false, relay polarities null, unique random AP credentials, example APN internet and uploadEnabled false. It prints SAFE_SETUP and returns to the REPL without initializing hardware. Existing configuration is preserved; corrupt or inaccessible files are not silently replaced. Never commit the generated file.
+
+After electrical checks with actuator loads disconnected, run in the Thonny Shell:
+```python
+from app.monitor import commission_hardware
+# Example ONLY if both relay inputs have been physically verified active-low:
+commission_hardware(True, True)
 ```
-Confirm actual relay polarity and wiring, then set hardwareVerified true once; no user setup is needed on subsequent starts. Unique AP password at least 12 characters; APN is an example, confirm with SIM provider. Factory provisioning tool installs backend-issued device identity, HTTPS hostname and CA; retain these private files. QR contains public device ID only.
+Use False for a verified active-high relay. This saves the configuration without energizing outputs. Restart after safe bench setup. Future boots start automatically; no phone/user pairing required. Read AP credentials locally from the JSON in Thonny when needed; do not share them. Confirm APN with SIM provider. Factory provisioning tool installs backend-issued device identity, HTTPS hostname and CA; retain private files. QR contains public device ID only. Keep uploadEnabled false until the API supports optical measurements.
 
 ## Uplink and persistence
 A separate worker attempts LTE first; on failure saved Wi-Fi STA and password-protected local AP form at AP IP (typically 192.168.4.1). AP closes on successful connection; stable Wi-Fi is kept until failure. It is not a pairing portal. The AP password protects local HTTP configuration; never place the upload key or user credentials in this form. A connected interface does not by itself prove internet reachability; exceptions trigger recovery. TLS certificate verification is mandatory. The bounded flash queue retains up to 256 records (~6.4 hours at 90 s); full queue raises explicit error, does not silently overwrite. Record time may be null until RTC is synced; boot ID and ticks retained. Upload enabled only once API is implemented and credentials verified. Test thread isolation, PPP recovery and Wi-Fi routing on actual board.

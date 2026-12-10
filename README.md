@@ -5,7 +5,7 @@ ESP32-S3 / MicroPython, AS7343, one water pump, one UV LED, A7670C LTE with Wi-F
 ## Run
 - Verify hardware and relay polarity before applying power. See [POC guide](docs/POC_RUNTIME.md).
 - Install firmware with `upload-firmware.bat` (or `python tools/deploy_firmware.py --dry-run` for manifest only).
-- Create the local configuration described in the guide. Once verified, power on: sample autonomously every 90 seconds.
+- First run creates a safe local configuration automatically. Verify relay polarity and commission once using the guide. Subsequent power-ons sample autonomously every 90 seconds.
 - Run offline tests: `python -m unittest discover -s tests -v`.
 
 ## Structure
