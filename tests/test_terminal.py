@@ -4,7 +4,7 @@ from pathlib import Path
 from app.terminal import menu, baseline, calibration, diagnostic, prediction
 from app.dataset_recorder import metadata, record_samples, append_record
 from app.sampling import SamplingCycle
-from drivers.as7343 import CHANNELS
+from drivers.as7341 import CHANNELS
 
 from tests.test_sampling_poc import Clock
 

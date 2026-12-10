@@ -1,6 +1,6 @@
 import unittest
 from app.sampling import SamplingCycle, DARK_TIMES, LIT_TIMES
-from drivers.as7343 import CHANNELS
+from drivers.as7341 import CHANNELS
 
 class Clock:
     def __init__(self):
@@ -40,7 +40,9 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual(cycle.sensor.reads,
                          [(t, False) for t in DARK_TIMES] + [(t, True) for t in LIT_TIMES])
         self.assertEqual(record["fluorescence"]["f1"], 20)
-        self.assertEqual(record["sensor"], "AS7343")
+        self.assertEqual(record["sensor"], "AS7341")
+        self.assertEqual(record["schemaVersion"], 5)
+        self.assertEqual(len(record["fluorescence"]), 8)
         self.assertEqual(record["repeatCount"], 5)
         self.assertEqual(len(record["rawUvOn"]), 5)
         self.assertEqual(record["classification"], "INCONCLUSIVE")

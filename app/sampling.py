@@ -1,5 +1,5 @@
 """Flow-through paired dark/UV acquisition; both relays fail OFF on exit."""
-from drivers.as7343 import CHANNELS
+from drivers.as7341 import CHANNELS
 
 FILL_MS = 30000
 PUMP_MS = 60000
@@ -64,7 +64,7 @@ class SamplingCycle:
                 self.pump(False)
         off = {k: median([s[k] for s in dark]) for k in CHANNELS}
         on = {k: median([s[k] for s in lit]) for k in CHANNELS}
-        record = {"sensor": "AS7343", "excitationMode": "PAIRED_UV",
+        record = {"schemaVersion": 5, "sensor": "AS7341", "excitationMode": "PAIRED_UV",
                   "uvOn": on, "uvOff": off,
                   "fluorescence": {k: on[k] - off[k] for k in CHANNELS},
                   "repeatCount": REPEATS, "classification": "INCONCLUSIVE",

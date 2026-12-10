@@ -6,7 +6,7 @@ def run_terminal():
     from app.runtime import SystemClock
     from app.sampling import SamplingCycle
     from app.terminal import menu, off
-    from drivers.as7343 import AS7343
+    from drivers.as7341 import SpectralSensor
     from config import PUMP_PIN, UV_PIN, I2C_SDA, I2C_SCL
     from machine import I2C, Pin
     settings = startup_settings()
@@ -19,7 +19,7 @@ def run_terminal():
         clock = SystemClock()
         def cycle_factory():
             bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
-            return SamplingCycle(clock, pump, AS7343(bus, clock), uv)
+            return SamplingCycle(clock, pump, SpectralSensor(bus, clock), uv)
         started = [False]
         def autonomous():
             if started[0]:

@@ -4,11 +4,11 @@ import os
 from config import MAX_RECORD_COUNT
 from app.sampling import CYCLE_MS
 from services.edge_model import LABELS, vector
-from drivers.as7343 import CHANNELS
+from drivers.as7341 import CHANNELS
 
 DATA_DIR = "/data"
-DATASET = "/data/calibration_as7343_v4.jsonl"
-BASELINE = "/data/baseline_as7343_v4.jsonl"
+DATASET = "/data/calibration_as7341_v5.jsonl"
+BASELINE = "/data/baseline_as7341_v5.jsonl"
 MAX_DATASET_BYTES = 2 * 1024 * 1024
 
 def validate_text(value, name, optional=False):

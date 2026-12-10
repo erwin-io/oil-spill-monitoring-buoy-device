@@ -75,3 +75,14 @@ class FirstBootTests(unittest.TestCase):
         self.assertFalse(migrated["hardwareVerified"])
         self.assertEqual(migrated["apPassword"], settings["apPassword"])
         self.assertEqual(monitor.ensure_settings(self.path), migrated)
+
+    def test_revision_four_requires_recommissioning(self):
+        settings = monitor.ensure_settings(self.path)
+        settings.update(hardwareRevision=4, hardwareVerified=True,
+                        pumpActiveLow=True, uvActiveLow=False, uploadEnabled=True)
+        monitor.save_settings(settings, self.path)
+        migrated = monitor.ensure_settings(self.path)
+        self.assertEqual(migrated["hardwareRevision"], 5)
+        self.assertFalse(migrated["hardwareVerified"])
+        self.assertFalse(migrated["uploadEnabled"])
+        self.assertEqual(migrated["apPassword"], settings["apPassword"])

@@ -17,7 +17,7 @@ def off(pump, uv):
         pump(False)
 
 def diagnostic(cycle, read=input, output=print):
-    output("AS7343 dark reading: " + json.dumps(spectrum(cycle.sensor)))
+    output("AS7341 dark reading: " + json.dumps(spectrum(cycle.sensor)))
     output("Relay checks require rated supply, primed pump and enclosed UV.")
     choice = read("PUMP / UV / SKIP > ").strip().upper()
     if choice == "SKIP":
