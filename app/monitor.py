@@ -52,10 +52,8 @@ def run():
     uv = relay(21, settings["uvActiveLow"])
     try:
         queue = MeasurementQueue()
-        bus = I2C(0, sda=Pin(8), scl=Pin(9), freq=100000, timeout=50000)
-        sensor = AS7343(bus, clock)
-        cycle = SamplingCycle(clock, pump, uv, sensor)
         boot_id = uid()
+        cycle = None
         try:
             from services.uplink import worker
             _thread.start_new_thread(worker, (clock, queue, settings))
@@ -65,6 +63,10 @@ def run():
         while True:
             start = clock.ticks_ms()
             try:
+                if cycle is None:
+                    bus = I2C(0, sda=Pin(8), scl=Pin(9), freq=100000, timeout=50000)
+                    sensor = AS7343(bus, clock)
+                    cycle = SamplingCycle(clock, pump, uv, sensor)
                 record = cycle.run()
                 record.update({"schemaVersion": 1, "measurementId": uid(),
                                "measuredAt": timestamp(), "bootId": boot_id,
@@ -72,6 +74,7 @@ def run():
                 queue.save(record)
                 print("Optical record saved", record["measurementId"])
             except Exception as exc:
+                cycle = None
                 print("Cycle failed:", type(exc).__name__)
             while clock.ticks_diff(clock.ticks_ms(), start) < CYCLE_MS:
                 clock.sleep_ms(100)

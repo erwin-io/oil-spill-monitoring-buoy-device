@@ -54,7 +54,11 @@ class WifiSetup:
             return
         self.ap.active(True)
         try:
-            self.ap.config(essid=self.name, password=self.password, authmode=3)
+            # Newer ESP32 MicroPython uses security/key, older versions authmode/password.
+            try:
+                self.ap.config(ssid=self.name, key=self.password, security=3)
+            except (ValueError, TypeError):
+                self.ap.config(essid=self.name, password=self.password, authmode=3)
             server = socket.socket()
             try:
                 server.bind((self.ap.ifconfig()[0], 80))

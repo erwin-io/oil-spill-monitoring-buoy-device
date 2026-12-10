@@ -19,6 +19,8 @@ def worker(clock, queue, settings):
     route = None
     retry_at = None
     wifi_attempt = None
+    synced_route = None
+    last_sync = None
     while True:
         try:
             now = clock.ticks_ms()
@@ -65,10 +67,13 @@ def worker(clock, queue, settings):
                     route = None
                     continue
             if route:
-                try:
-                    sync_time()
-                except Exception:
-                    pass
+                now = clock.ticks_ms()
+                if route != synced_route or last_sync is None or clock.ticks_diff(now, last_sync) >= 600000:
+                    synced_route, last_sync = route, now
+                    try:
+                        sync_time()
+                    except Exception:
+                        pass
                 if settings.get("uploadEnabled") is True:
                     pending = queue.peek()
                     if pending:
@@ -92,5 +97,6 @@ def worker(clock, queue, settings):
                     pass
                 cellular = None
             route = None
+            synced_route = None
             clock.sleep_ms(5000)
         clock.sleep_ms(1000)

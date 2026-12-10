@@ -1,3 +1,7 @@
+# BlueGuard Buoy — autonomous POC firmware
+
+> Current device-phase design: [POC runtime guide](docs/POC_RUNTIME.md). Normal MicroPython boot uses the new AS7343 flow-through monitor. The older Module D, AS7341 and pairing code below is historical compatibility context, not the active deployment architecture. Do not flash until electrical verification and AS7343 bench checks are complete. API ingestion and app subscriptions are a later phase.
+
 # BlueGuard Buoy — Module D Device Firmware
 
 **Module D resident firmware services now run even without Module E.** The ESP32-S3 runs a monotonic measurement scheduler, periodic heartbeat and live uptime/status reporting with no AS7341/UV sensor. Sensor-dependent opportunities are skipped, never invented as oil readings. The safe A7670C AT driver remains offline-tested; real modem/cloud, pumps and pairing still require electrical integration. Factory APN and label provisioning is offline; the customer AP portal is removed.
