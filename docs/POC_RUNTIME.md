@@ -30,3 +30,6 @@ A7670C LTE/PPP first; saved Wi-Fi STA fallback; password-protected local AP form
 
 ## Deployment
 Run offline tests and manifest dry-run. Back up old measurements and credentials before deployment. Do not flash until ratings and relay polarity confirmed. No device hardware test or cloud integration is implied by desktop tests.
+
+## Live serial demonstration
+From calibration mode select A and confirm safe continuous operation. The autonomous worker prints AP active/portal/IP, STA active/connected/IP and link route on changes. Each saved measurement prints a Live detection JSON object with experimental candidateLabel, modelScore, official classification, quality flags and the last network snapshot. Link status is not proof of internet or API reachability; upload remains disabled. An unapproved forest never assigns an official oil classification or alert. Ctrl+C stops sampling and requests asynchronous network shutdown; cut main power to extinguish UV.

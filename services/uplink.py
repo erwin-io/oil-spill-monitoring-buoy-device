@@ -1,6 +1,7 @@
 """LTE-first uplink, protected AP setup and saved STA fallback.
 Runs separately from sampling. Never controls relays.
 """
+import json
 from drivers.a7670c_ppp import open_board_cellular
 from services.device_identity import load_identity
 from services.verified_https import load_cloud_profile, create_verified_transport
@@ -21,8 +22,47 @@ def upload_one(queue, identity, transport):
         queue.acknowledge(path)
     return status
 
-def worker(clock, queue, settings, should_stop=lambda: False):
-    wifi = WifiSetup(settings["apName"], settings["apPassword"])
+def network_status(wifi, route=None, phase="IDLE"):
+    """Actual interface state, not internet or cloud reachability."""
+    result = {"route": route or "OFFLINE", "phase": phase,
+              "ap": {"active": None, "portalReady": None, "ip": None},
+              "sta": {"active": None, "connected": None, "ip": None}}
+    if wifi is None:
+        return result
+    for name, interface in (("ap", wifi.ap), ("sta", wifi.sta)):
+        state = result[name]
+        try:
+            state["active"] = bool(interface.active())
+            if name == "sta":
+                state["connected"] = bool(interface.isconnected()) if state["active"] else False
+            else:
+                state["portalReady"] = state["active"] and wifi.server is not None
+                if state["portalReady"]:
+                    state["ssid"] = wifi.name
+            if state["active"] and (name == "ap" or state["connected"]):
+                state["ip"] = interface.ifconfig()[0]
+        except Exception:
+            pass
+    return result
+
+def worker(clock, queue, settings, should_stop=lambda: False, on_status=None):
+    wifi = None
+    last_status = None
+    def report(route=None, phase="IDLE"):
+        nonlocal last_status
+        status = network_status(wifi, route, phase)
+        if status != last_status:
+            last_status = status
+            if on_status is not None:
+                on_status(status)
+            print("Network status:", json.dumps(status))
+    try:
+        wifi = WifiSetup(settings["apName"], settings["apPassword"])
+    except Exception as exc:
+        report(phase="WIFI_INIT_FAILED")
+        print("Uplink unavailable:", type(exc).__name__)
+        return
+    report(phase="STARTING")
     cellular = None
     route = None
     last_lte = last_sta = last_upload = None
@@ -45,6 +85,7 @@ def worker(clock, queue, settings, should_stop=lambda: False):
                 elif due(last_lte, 120000):
                     wifi.close()
                     wifi.sta.active(False)
+                    report(phase="LTE_CONNECTING")
                     try:
                         cellular = open_board_cellular(clock)
                         cellular.connect(settings["apn"], register_timeout_ms=15000,
@@ -58,6 +99,7 @@ def worker(clock, queue, settings, should_stop=lambda: False):
                     last_lte = clock.ticks_ms()
                 if route is None:
                     wifi.open()
+                    report(phase="WIFI_FALLBACK")
                     changed = wifi.poll()
                     if changed or due(last_sta, 30000):
                         last_sta = clock.ticks_ms()
@@ -83,6 +125,7 @@ def worker(clock, queue, settings, should_stop=lambda: False):
                     if status not in (None, 200, 201):
                         print("Upload retained; HTTP status:", status)
                         clock.sleep_ms(30000)
+            report(route, "LINK_UP" if route else "WIFI_FALLBACK")
         except Exception as exc:
             print("Uplink unavailable:", type(exc).__name__)
             if cellular is not None:
@@ -95,6 +138,7 @@ def worker(clock, queue, settings, should_stop=lambda: False):
                 wifi.sta.disconnect()
                 last_sta = None
             route, synced = None, False
+            report(phase="RETRY")
             clock.sleep_ms(5000)
         clock.sleep_ms(1000)
 
@@ -106,3 +150,4 @@ def worker(clock, queue, settings, should_stop=lambda: False):
             pass
     wifi.close()
     wifi.sta.active(False)
+    report(phase="STOPPED")

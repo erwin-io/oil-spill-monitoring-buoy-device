@@ -101,3 +101,14 @@ class FirstBootTests(unittest.TestCase):
         self.assertFalse(migrated["uploadEnabled"])
         self.assertEqual(migrated["apPassword"], settings["apPassword"])
         self.assertEqual(monitor.load_settings(self.path), migrated)
+
+    def test_live_candidate_does_not_upgrade_unvalidated_classification(self):
+        from unittest.mock import Mock
+        model = Mock(accepted=False)
+        model.predict.return_value = ("PETROLEUM_OIL", 0.93)
+        record = {"classification": "INCONCLUSIVE", "qualityFlags": ["MODEL_NOT_VALIDATED"], "uvOn": {}}
+        status = monitor.detection_status(record, model)
+        self.assertEqual(status["candidateLabel"], "PETROLEUM_OIL")
+        self.assertEqual(status["classification"], "INCONCLUSIVE")
+        self.assertFalse(status["benchValidated"])
+        self.assertNotIn("candidateLabel", record)

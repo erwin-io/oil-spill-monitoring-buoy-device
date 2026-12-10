@@ -131,6 +131,19 @@ def relay(pin_number, active_low):
     return lambda enabled: pin.value(1-off if enabled else off)
 
 
+def detection_status(record, model):
+    """Serial-only experimental output; never upgrades official classification."""
+    status = {"classification": record["classification"], "candidateLabel": None,
+              "modelScore": None, "benchValidated": bool(model and model.accepted),
+              "qualityFlags": record["qualityFlags"], "uvOn": record["uvOn"]}
+    if model is not None:
+        try:
+            status["candidateLabel"], status["modelScore"] = model.predict(record)
+        except (ValueError, KeyError, TypeError, MemoryError):
+            status["predictionError"] = "MODEL_INFERENCE_FAILED"
+    return status
+
+
 def run():
     """Autonomous runtime; starts on power-up after one-time commissioning."""
     # No hardware or networking initialization until verified settings exist.
@@ -142,6 +155,10 @@ def run():
     clock = SystemClock()
     pump = relay(PUMP_PIN, settings["pumpActiveLow"])
     stopped = [False]
+    net_status = [{"route": "UNKNOWN", "phase": "NOT_STARTED",
+                   "ap": {"active": None}, "sta": {"active": None, "connected": None}}]
+    def update_network(status):
+        net_status[0] = status
     try:
         queue = MeasurementQueue()
         # Legacy queues remain on flash and are never uploaded under the new schema.
@@ -159,8 +176,9 @@ def run():
             print("Random Forest: no compatible model; collecting calibration data")
         try:
             from services.uplink import worker
-            _thread.start_new_thread(worker, (clock, queue, settings, lambda: stopped[0]))
+            _thread.start_new_thread(worker, (clock, queue, settings, lambda: stopped[0], update_network))
         except Exception:
+            net_status[0]["phase"] = "WORKER_START_FAILED"
             print("Uplink unavailable; local monitoring continues")
         print("BlueGuard V7 AS7341 monitoring | 256x / 200.16 ms | 90-second cycle | continuous UV (hardware-powered)")
         while True:
@@ -176,6 +194,10 @@ def run():
                                "uptimeTicksMs": clock.ticks_ms()})
                 queue.save(record)
                 print("Optical record saved", record["measurementId"], record["classification"])
+                result = detection_status(record, model)
+                result["network"] = net_status[0]
+                result["uploadEnabled"] = settings["uploadEnabled"]
+                print("Live detection:", json.dumps(result))
             except Exception as exc:
                 cycle = None
                 print("Cycle failed:", type(exc).__name__)
