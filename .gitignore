@@ -33,3 +33,7 @@ out/
 blueguard-identity.json
 blueguard-cloud.json
 blueguard-root-ca.der
+
+blueguard-poc.json
+blueguard-wifi.json
+blueguard-random-forest.json

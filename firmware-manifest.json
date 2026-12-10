@@ -13,6 +13,7 @@
     "drivers/as7343.py",
     "drivers/modem_a7670c.py",
     "services/__init__.py",
+    "services/edge_model.py",
     "services/device_identity.py",
     "services/measurement_queue.py",
     "services/network.py",

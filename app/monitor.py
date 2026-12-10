@@ -6,6 +6,7 @@ from app.runtime import SystemClock
 from app.sampling import SamplingCycle, CYCLE_MS
 from services.measurement_queue import MeasurementQueue
 from drivers.as7343 import AS7343
+from services.edge_model import load_model, classify
 from config import PUMP_PIN, UV_PIN, I2C_SDA, I2C_SCL
 
 def timestamp():
@@ -104,7 +105,11 @@ def startup_settings(path=SETTINGS_PATH, output=print):
         output("BlueGuard | SAFE_SETUP | " + str(exc))
         output("Configuration: " + path)
         output("No monitoring or GPIO outputs initialized.")
-        output("Verify hardware, then call app.monitor.commission_hardware with verified relay polarities.")
+        output("One-time bench commissioning; this is not pairing.")
+        output("Disconnect pump and UV loads; verify wiring and both relay trigger polarities.")
+        output("Shell: from app.monitor import commission_hardware")
+        output("Shell: commission_hardware(True, True) ONLY if both are verified active-low.")
+        output("Use False for each verified active-high relay; then restart safely.")
         return None
 
 
@@ -130,6 +135,12 @@ def run():
         queue = MeasurementQueue()
         boot_id = uid()
         cycle = None
+        model = None
+        try:
+            model = load_model()
+            print("Random Forest:", "BENCH_APPROVED" if model.accepted else "NOT_VALIDATED")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            print("Random Forest: no compatible model; collecting calibration data")
         try:
             from services.uplink import worker
             _thread.start_new_thread(worker, (clock, queue, settings))
@@ -143,12 +154,12 @@ def run():
                     bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
                     sensor = AS7343(bus, clock)
                     cycle = SamplingCycle(clock, pump, uv, sensor)
-                record = cycle.run()
+                record = classify(cycle.run(), model)
                 record.update({"schemaVersion": 1, "measurementId": uid(),
                                "measuredAt": timestamp(), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})
                 queue.save(record)
-                print("Optical record saved", record["measurementId"])
+                print("Optical record saved", record["measurementId"], record["classification"])
             except Exception as exc:
                 cycle = None
                 print("Cycle failed:", type(exc).__name__)

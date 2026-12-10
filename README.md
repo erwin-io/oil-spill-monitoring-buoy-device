@@ -9,6 +9,6 @@ ESP32-S3 / MicroPython, AS7343, one water pump, one UV LED, A7670C LTE with Wi-F
 - Run offline tests: `python -m unittest discover -s tests -v`.
 
 ## Structure
-`main.py` starts `app/monitor.py`; `app/sampling.py` owns optical timing; `drivers/` contains AS7343 and LTE drivers; `services/` contains local storage, verified HTTPS, Wi-Fi and uplink; `tools/` contains deployment and factory credentials. No old pairing runtime or AS7341 model is included.
+`main.py` starts `app/monitor.py`; `app/sampling.py` owns optical timing; `drivers/` contains AS7343 and LTE drivers; `services/` contains local storage, verified HTTPS, Wi-Fi and uplink; `tools/` contains deployment and factory credentials. No old pairing runtime or AS7341 model is included. AS7343 Random Forest inference and desktop training are available; no trained model is bundled. See the POC guide.
 
 API/app migration is deferred. Optical upload is disabled until the new ingestion endpoint is available. No validated oil classification or hardware readiness is claimed.
