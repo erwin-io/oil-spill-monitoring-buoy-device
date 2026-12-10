@@ -4,17 +4,14 @@ from pathlib import Path
 from app.terminal import menu, baseline, calibration, diagnostic, prediction
 from app.dataset_recorder import metadata, record_samples, append_record
 from app.sampling import SamplingCycle
-from drivers.as7341 import CHANNELS
+from drivers.as7343 import CHANNELS
 
-class Clock:
-    def sleep_ms(self, ms):
-        pass
+from tests.test_sampling_poc import Clock
 
 class Sensor:
     def __init__(self, state):
         self.state = state
     def read_spectrum(self):
-        assert not self.state["pump"]
         return {k: 20 if self.state["uv"] else 5 for k in CHANNELS}
 
 class TerminalTests(unittest.TestCase):

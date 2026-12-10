@@ -2,12 +2,13 @@
 import json
 import os
 from config import MAX_RECORD_COUNT
+from app.sampling import CYCLE_MS
 from services.edge_model import LABELS, vector
-from drivers.as7341 import CHANNELS
+from drivers.as7343 import CHANNELS
 
 DATA_DIR = "/data"
-DATASET = "/data/calibration_data.jsonl"
-BASELINE = "/data/baseline_data.jsonl"
+DATASET = "/data/calibration_as7343_v4.jsonl"
+BASELINE = "/data/baseline_as7343_v4.jsonl"
 MAX_DATASET_BYTES = 2 * 1024 * 1024
 
 def validate_text(value, name, optional=False):
@@ -64,8 +65,12 @@ def record_samples(cycle, meta, count, save=append_record, output=print):
     # Each row represents one full production-equivalent acquisition.
     # Repeated cycles use the same group; they are not independent samples.
     for index in range(count):
+        start = cycle.clock.ticks_ms()
         record = cycle.run(include_raw=True)
         record.update(meta)
         record["sampleNumber"] = index + 1
         save(record)
         output("Saved %d/%d" % (index + 1, count))
+        remaining = CYCLE_MS - cycle.clock.ticks_diff(cycle.clock.ticks_ms(), start)
+        if remaining > 0:
+            cycle.clock.sleep_ms(remaining)

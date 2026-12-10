@@ -1,7 +1,7 @@
-"""Bounded AS7341 Random Forest inference; no bundled/fabricated model."""
+"""Bounded AS7343 Random Forest inference; no bundled/fabricated model."""
 import json
 import math
-from drivers.as7341 import CHANNELS
+from drivers.as7343 import CHANNELS
 
 MODEL_PATH = "/blueguard-random-forest.json"
 LABELS = ("NORMAL", "PETROLEUM_OIL", "INTERFERENCE")
@@ -9,7 +9,7 @@ FEATURES = tuple("delta_" + channel for channel in CHANNELS)
 MAX_BYTES = 160000
 
 def vector(record):
-    if record.get("sensor") != "AS7341" or record.get("excitationMode") != "PAIRED_UV":
+    if record.get("sensor") != "AS7343" or record.get("excitationMode") != "PAIRED_UV":
         raise ValueError("Wrong sensor or excitation mode")
     on, off, delta = record["uvOn"], record["uvOff"], record["fluorescence"]
     if any(set(s) != set(CHANNELS) for s in (on, off, delta)):
@@ -23,7 +23,7 @@ def vector(record):
 
 class RandomForest:
     def __init__(self, model):
-        if (model.get("schema") != 3 or model.get("sensor") != "AS7341"
+        if (model.get("schema") != 4 or model.get("sensor") != "AS7343"
                 or model.get("excitationMode") != "PAIRED_UV"
                 or tuple(model.get("features", ())) != FEATURES
                 or tuple(model.get("labels", ())) != LABELS):

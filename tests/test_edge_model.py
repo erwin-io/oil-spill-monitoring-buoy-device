@@ -2,16 +2,16 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from drivers.as7341 import CHANNELS
+from drivers.as7343 import CHANNELS
 from services.edge_model import RandomForest, FEATURES, LABELS, classify, load_model
 
 def candidate(approved=False):
-    return {"schema": 3, "sensor": "AS7341", "excitationMode": "PAIRED_UV", "features": list(FEATURES),
+    return {"schema": 4, "sensor": "AS7343", "excitationMode": "PAIRED_UV", "features": list(FEATURES),
             "labels": list(LABELS), "benchValidated": approved,
             "minConfidence": 0.8, "trees": [[[0, 50, 1, 2], [1, 0, 0], [0, 1, 0]]]}
 
 def sample(value):
-    return {"sensor": "AS7341", "excitationMode": "PAIRED_UV", "uvOn": {k: value for k in CHANNELS}, "uvOff": {k: 0 for k in CHANNELS}, "fluorescence": {k: value for k in CHANNELS},
+    return {"sensor": "AS7343", "excitationMode": "PAIRED_UV", "uvOn": {k: value for k in CHANNELS}, "uvOff": {k: 0 for k in CHANNELS}, "fluorescence": {k: value for k in CHANNELS},
             "classification": "INCONCLUSIVE", "qualityFlags": ["FILL_NOT_VERIFIED", "MODEL_NOT_VALIDATED"]}
 
 class EdgeModelTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class EdgeModelTests(unittest.TestCase):
 
     def test_old_pulsed_model_rejected(self):
         model = candidate()
-        model["schema"] = 1
+        model["schema"] = 3
         with self.assertRaises(ValueError):
             RandomForest(model)
 

@@ -1,38 +1,32 @@
-# BlueGuard Buoy — AS7341 paired fluorescence POC
+# BlueGuard Buoy — device-first AS7343 POC
 
 ## Hardware
-Protected 12 V nominal lithium-ion pack, battery-side fuse, DC-rated main switch, HW-688 5 V buck, UV constant-current driver (LM2596 voltage-only board is not sufficient on its own). Two 5 V relay modules with 3.3 V-compatible triggers and hardware fail-OFF bias. Pump rated 6 V: use rated supply or verified suitable replacement, never 12 V overdrive. Provide motor transient suppression. Verify modem carrier power and UART levels before applying power. Common ground as appropriate. Enclose UV source and disconnect power before service.
+Protected nominal 12 V lithium-ion pack → suitably rated fuse near battery → DC-rated main switch → distribution. HW-688 5 V buck supplies compatible loads. LM2596 is a voltage regulator, not a bare 3 W UV LED constant-current driver: provide rated current driver and heatsink. No solar or boosters. Use rated pump voltage (6 V; 5 V only if verified flow is sufficient), never 12 V overdrive. Verify modem carrier input and peak current, common reference, UART/I2C voltage levels, relay input compatibility, DC contact ratings, fail-OFF bias and suppression. UV enclosure is mandatory.
 
-GPIO14 pump relay IN, GPIO13 UV relay IN, GPIO8 SDA, GPIO9 SCL, GPIO17 UART TX to modem RX, GPIO18 UART RX from modem TX, 115200 baud. AS7341 breakout VIN to 3V3 only if supported, GND to GND, INT/GPIO unused. Pairing button is not handled by this autonomous runtime. Relay contacts COM and NO switch each correctly rated load supply, NC unused. Confirm all physical pins before energizing.
+Provisional pins retained from prior firmware: GPIO14 pump relay, GPIO13 UV relay, GPIO8 SDA, GPIO9 SCL, GPIO17 UART TX, GPIO18 UART RX. Confirm physical wiring. Relay COM/NO switch each correctly rated load, NC unused. Button may be ordinary board reset per board instructions, never pairing.
 
-## Commissioning
-First boot creates /blueguard-poc.json with hardwareVerified false and both relay polarities unset. Older settings retain credentials but require recommissioning; uploads are disabled during migration. Corrupt settings are not overwritten. With loads disconnected and both relay polarities verified:
+## Boot
+With loads disconnected, verify both relay polarities and run:
 ```python
 from app.monitor import commission_hardware
 commission_hardware(True, True)
 ```
-True means active-low; False means active-high. Do not copy example blindly. Restart only after bench verification.
+True means verified active-low; use False for verified active-high. Hardware revision 4 forces recommissioning, preserves AP credentials and disables upload on migration. After commissioning, every power-on starts monitoring without a mobile user or serial menu. Hardware fail-off is essential before firmware initializes GPIOs.
 
-## Acquisition
-In autonomous mode every 90 seconds: UV off, pump 30 s, pump off, settle 2 s, collect five dark spectra, UV on, stabilize 1 s, collect five lit spectra, UV off. Median per F1–F8 channel, signed lit minus dark values. AS7341 atime 29, astep 599, gain code 4, onboard LED off. These settings require calibration. The firmware attempts to disable both relays on errors; hardware fail-off and UV enclosure are mandatory. Fill and UV state are not independently sensed. No saturation or failed readings are accepted.
+## Cycle
+0–30 s pump ON UV OFF, no readings; 30–37 s five dark spectra; 37–39 s UV stabilization; 39–59 s five lit spectra; 59–60 s UV OFF, pump ON; 60–90 s pump OFF, classify/persist/rest. Reads are bounded and rejected if late, invalid or saturated. Both outputs commanded OFF on any exit. Network runs on a separate worker. Target 40 records/hour, not a hard real-time guarantee. No level sensor: verify 30 s fill time and pump flow at minimum battery voltage. AS7343 gain code 5, ATIME 29, ASTEP 599, 18-slot auto-SMUX; validate on physical sensor, do not rename as 18 unique wavelengths.
 
-## Training and calibration
-Use C to save /data/calibration_data.jsonl and copy it to the desktop; each line includes real ground-truth label NORMAL, PETROLEUM_OIL or INTERFERENCE and sampleGroup identifying an independent preparation. Include clean water, non-oil interferences and known oil samples at different concentrations, with manual cleaning and appropriate lab safety. Do not use UTI weights or synthetic samples as calibration evidence.
+## Calibration and Random Forest
+For controlled bench use only, set bootMode to calibration in /blueguard-poc.json, restart and use B (reference), C (labeled dataset), P (prediction), H (diagnostics), Q (quit). Remove bootMode and reboot for automatic operation. Collect independent preparations for NORMAL, PETROLEUM_OIL and INTERFERENCE. Technical repeats share sampleGroup. C uses full production-equivalent paired spectra and 90 s timing, default 3 rows (max 30). Rinse manually and verify fill, optical geometry, UV rejection, gain and saturation. No automatic learning from unknown seawater.
 ```shell
 python -m pip install scikit-learn
-python tools/train_edge_model.py labeled-samples.jsonl blueguard-random-forest.json
+python tools/export_calibration_csv.py calibration_as7343_v4.jsonl calibration.csv
+python tools/train_edge_model.py calibration_as7343_v4.jsonl blueguard-random-forest.json
 ```
-Group-held-out validation, 24 bounded trees, eight signed delta features. Export remains benchValidated false. Review independent validation, false positives/negatives and confidence cutoff before explicit bench approval. Copy approved model to /blueguard-random-forest.json and restart. Old AS7343 models are rejected. No model means INCONCLUSIVE. No ppm or guaranteed accuracy claims.
+Schema 4 model uses 18 signed delta features, 24 bounded trees, group-held-out evaluation. Export starts benchValidated=false; only approve after independent real bench validation. Copy approved model to /blueguard-random-forest.json. Older models are rejected; absent/unapproved model yields INCONCLUSIVE. No ppm or accuracy claim.
 
 ## Uplink
-Existing LTE-first/Wi-Fi fallback, HTTPS identity, bounded 256-record flash queue and acknowledgments retained. Keep uploadEnabled false until API accepts schemaVersion 3: sensor AS7341, excitationMode PAIRED_UV, uvOn, uvOff, fluorescence, repeatCount, classification, qualityFlags and existing metadata. Preserve or archive old records without reinterpretation. API and mobile changes are outside this commit. Export queue before it fills; it does not silently overwrite records.
+A7670C LTE/PPP first; saved Wi-Fi STA fallback; password-protected local AP form (usually 192.168.4.1) while disconnected. No Wi-Fi setup blocks sensing. Confirm Smart APN and modem power. Verified HTTPS, factory identity, device ID and secret key; QR contains only public ID. One POST /api/v1/device/optical-measurements per record; server must deduplicate measurementId and acknowledge durable writes with 200/201. Payload schemaVersion 4 includes sensor, excitationMode, uvOn, uvOff, fluorescence, repeatCount, classification, qualityFlags, measurementId, measuredAt (nullable), bootId and uptimeTicksMs. Keep uploadEnabled=false until API supports this. New flash queue /measurements-v4 holds 256 records (~6.4h); full queue reports errors, never silently overwrites. Archive legacy /measurements and old datasets/model separately; no schema reinterpretation. Firestore and Pusher fanout belong to API; users do not increase device uploads.
 
-## USB bench terminal
-After commissioning, default startup is a blocking USB serial menu with both outputs OFF. H reads AS7341 with UV OFF and optionally commands one relay for one second after explicit confirmation. It does not verify water flow or UV power. B records a full baseline acquisition to /data/baseline_data.jsonl; review dark and lit counts manually. C records 1–30 full production-equivalent acquisitions (default 30), each with five dark and five lit raw spectra plus medians, signed deltas and ground-truth metadata. Each row takes at least 33 seconds and uses a full pump cycle; 30 rows take at least 16.5 minutes plus sensor time. Use 1–3 rows for first bench checks. Use the same independent sample ID for technical repeats, distinct IDs only for truly independent preparations. P evaluates an unseen sample; unapproved candidate scores are displayed but classification remains INCONCLUSIVE. A enters autonomous monitoring after confirmation. Ctrl+C interrupts active commands and returns to menu; S is an idle menu stop, not an asynchronous emergency stop. Q exits to REPL. A can be entered once per boot because its uplink worker may still be shutting down after cancellation. Hardware power cutoff is required for emergencies. No bench mode starts uploads.
-
-Canonical dataset is JSONL for direct training and raw spectrum retention. Copy /data/calibration_data.jsonl using mpremote or Thonny. Export readable CSV on the PC:
-```shell
-python tools/export_calibration_csv.py calibration_data.jsonl calibration_data.csv
-python tools/train_edge_model.py calibration_data.jsonl blueguard-random-forest.json
-```
-Each dataset file is limited to 2 MiB and never silently overwritten. Archive before it fills; back up before flashing. For unattended field boot only, after successful physical validation and independent model approval, set bootMode to autonomous in /blueguard-poc.json (preserve other settings); remove that field to restore menu boot. Keep uploadEnabled false until API schema 3 support exists.
+## Deployment
+Run offline tests and manifest dry-run. Back up old measurements and credentials before deployment. Do not flash until ratings and relay polarity confirmed. No device hardware test or cloud integration is implied by desktop tests.

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "note": "Bench and autonomous POC runtime",
+  "note": "Autonomous AS7343 paired flow POC; optional explicit bench calibration",
   "files": [
     "boot.py",
     "config.py",
@@ -12,8 +12,7 @@
     "app/sampling.py",
     "drivers/__init__.py",
     "drivers/a7670c_ppp.py",
-    "drivers/as7341.py",
-    "drivers/as7341_smux_select.py",
+    "drivers/as7343.py",
     "drivers/modem_a7670c.py",
     "services/__init__.py",
     "services/edge_model.py",

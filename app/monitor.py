@@ -5,7 +5,7 @@ import time
 from app.runtime import SystemClock
 from app.sampling import SamplingCycle, CYCLE_MS
 from services.measurement_queue import MeasurementQueue
-from drivers.as7341 import SpectralSensor
+from drivers.as7343 import AS7343
 from services.edge_model import load_model, classify
 from config import PUMP_PIN, UV_PIN, I2C_SDA, I2C_SCL
 
@@ -40,9 +40,9 @@ def ensure_settings(path=SETTINGS_PATH):
     try:
         with open(path) as stream:
             settings = json.load(stream)
-        if isinstance(settings, dict) and settings.get("hardwareRevision") != 3:
-            # New pins and UV relay require fresh physical commissioning.
-            settings.update(hardwareRevision=3, hardwareVerified=False,
+        if isinstance(settings, dict) and settings.get("hardwareRevision") != 4:
+            # New sensor and flow timing require fresh physical commissioning.
+            settings.update(hardwareRevision=4, hardwareVerified=False,
                             pumpActiveLow=None, uvActiveLow=None, uploadEnabled=False)
             save_settings(settings, path)
         return settings
@@ -52,7 +52,7 @@ def ensure_settings(path=SETTINGS_PATH):
         if not exc.args or exc.args[0] != 2:
             raise
     settings = {
-        "hardwareRevision": 3,
+        "hardwareRevision": 4,
         "hardwareVerified": False,
         "uvActiveLow": None,
         "pumpActiveLow": None,
@@ -70,7 +70,7 @@ def validate_settings(settings):
         raise ValueError("Invalid device configuration")
     if settings.get("hardwareVerified") is not True:
         raise ValueError("Hardware verification required")
-    if settings.get("hardwareRevision") != 3 or any(type(settings.get(k)) is not bool for k in ("pumpActiveLow", "uvActiveLow")):
+    if settings.get("hardwareRevision") != 4 or any(type(settings.get(k)) is not bool for k in ("pumpActiveLow", "uvActiveLow")):
         raise ValueError("Both relay polarities must be verified")
     if not isinstance(settings.get("apName"), str) or not 1 <= len(settings["apName"].encode()) <= 32:
         raise ValueError("Invalid AP name")
@@ -97,7 +97,7 @@ def commission_hardware(pump_active_low, uv_active_low, path=SETTINGS_PATH):
     settings = ensure_settings(path)
     if not isinstance(settings, dict):
         raise ValueError("Invalid device configuration")
-    settings.update(hardwareRevision=3, hardwareVerified=True, pumpActiveLow=pump_active_low, uvActiveLow=uv_active_low)
+    settings.update(hardwareRevision=4, hardwareVerified=True, pumpActiveLow=pump_active_low, uvActiveLow=uv_active_low)
     validate_settings(settings)
     save_settings(settings, path)
     print("BlueGuard hardware configuration saved. Restart after safe bench setup.")
@@ -126,7 +126,7 @@ def relay(pin_number, active_low):
 
 
 def run():
-    """Existing autonomous runtime; entered explicitly or by deployment boot mode."""
+    """Autonomous runtime; starts on power-up after one-time commissioning."""
     # No hardware or networking initialization until verified settings exist.
     settings = startup_settings()
     if settings is None:
@@ -140,6 +140,7 @@ def run():
     try:
         uv = relay(UV_PIN, settings["uvActiveLow"])
         queue = MeasurementQueue()
+        # Legacy queues remain on flash and are never uploaded under the new schema.
         boot_id = uid()
         cycle = None
         model = None
@@ -153,16 +154,16 @@ def run():
             _thread.start_new_thread(worker, (clock, queue, settings, lambda: stopped[0]))
         except Exception:
             print("Uplink unavailable; local monitoring continues")
-        print("BlueGuard autonomous optical monitoring | paired UV")
+        print("BlueGuard autonomous AS7343 monitoring | 90-second cycle")
         while True:
             start = clock.ticks_ms()
             try:
                 if cycle is None:
                     bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
-                    sensor = SpectralSensor(bus, clock)
+                    sensor = AS7343(bus, clock)
                     cycle = SamplingCycle(clock, pump, sensor, uv)
                 record = classify(cycle.run(), model)
-                record.update({"schemaVersion": 3, "measurementId": uid(),
+                record.update({"schemaVersion": 4, "measurementId": uid(),
                                "measuredAt": timestamp(), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})
                 queue.save(record)

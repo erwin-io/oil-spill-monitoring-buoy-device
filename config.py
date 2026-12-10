@@ -7,5 +7,5 @@ A7670C_CONFIG = {"uart_id": 1, "tx_pin": 17, "rx_pin": 18, "baudrate": 115200}
 
 # Every training row and production prediction uses the same five-spectrum median.
 SPECTRAL_REPEATS = 5
-DEFAULT_RECORD_COUNT = 30
+DEFAULT_RECORD_COUNT = 3
 MAX_RECORD_COUNT = 30

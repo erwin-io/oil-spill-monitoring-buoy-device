@@ -6,7 +6,7 @@ from app.sampling import spectrum
 from config import DEFAULT_RECORD_COUNT
 from services.edge_model import load_model, classify, LABELS
 
-MENU = ("B = Optical baseline\nC = Labeled dataset recording\n"
+MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\n"
         "P = Prediction test\nA = Autonomous monitoring\n"
         "H = Hardware diagnostics\nS = Stop / outputs OFF\nQ = Exit to REPL")
 
@@ -17,7 +17,7 @@ def off(pump, uv):
         pump(False)
 
 def diagnostic(cycle, read=input, output=print):
-    output("AS7341 dark reading: " + json.dumps(spectrum(cycle.sensor)))
+    output("AS7343 dark reading: " + json.dumps(spectrum(cycle.sensor)))
     output("Relay checks require rated supply, primed pump and enclosed UV.")
     choice = read("PUMP / UV / SKIP > ").strip().upper()
     if choice == "SKIP":
@@ -62,7 +62,7 @@ def calibration(cycle, read=input, output=print, save=append_record):
     meta = metadata(group, label, water, oil, concentration)
     raw = read("Number of full acquisitions [%d] > " % DEFAULT_RECORD_COUNT).strip()
     count = validate_count(int(raw) if raw else DEFAULT_RECORD_COUNT)
-    output("Each acquisition pumps for 30 seconds; repeats share the same sample group.")
+    output("Each acquisition takes 90 seconds (60 seconds pumping); repeats share the same sample group.")
     if read("Confirm sufficient sample water, primed pump and enclosed UV (YES) > ").strip() != "YES":
         return
     record_samples(cycle, meta, count, save, output)
