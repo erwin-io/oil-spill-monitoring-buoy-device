@@ -33,3 +33,5 @@ Run offline tests and manifest dry-run. Back up old measurements and credentials
 
 ## Live serial demonstration
 From calibration mode select A and confirm safe continuous operation. The autonomous worker prints AP active/portal/IP, STA active/connected/IP and link route on changes. Each saved measurement prints a Live detection JSON object with experimental candidateLabel, modelScore, official classification, quality flags and the last network snapshot. Link status is not proof of internet or API reachability; upload remains disabled. An unapproved forest never assigns an official oil classification or alert. Ctrl+C stops sampling and requests asynchronous network shutdown; cut main power to extinguish UV.
+
+Wi-Fi recovery policy: attempt LTE at startup and after LTE loss. Once fallback is active, keep the setup AP available until STA connects; do not periodically interrupt it for LTE. Retry saved STA credentials every 30 seconds or immediately after a new submission. A restart reattempts LTE. Network failures report operation and numeric errno only, never credentials. Optical sampling and local storage remain independent.

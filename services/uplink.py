@@ -45,6 +45,12 @@ def network_status(wifi, route=None, phase="IDLE"):
             pass
     return result
 
+def error_details(stage, exc):
+    # Never print exception messages or Wi-Fi credentials.
+    errno = exc.args[0] if exc.args and type(exc.args[0]) is int else None
+    print("Network error:", stage, type(exc).__name__, "errno:", errno)
+
+
 def worker(clock, queue, settings, should_stop=lambda: False, on_status=None):
     wifi = None
     last_status = None
@@ -65,89 +71,132 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None):
     report(phase="STARTING")
     cellular = None
     route = None
-    last_lte = last_sta = last_upload = None
+    fallback = False
+    last_sta = last_upload = None
     synced = False
 
     def due(last, interval):
         return last is None or clock.ticks_diff(clock.ticks_ms(), last) >= interval
 
-    while not should_stop():
-        try:
-            if route == "LTE" and not cellular.ppp.isconnected():
+    def release_cellular():
+        nonlocal cellular
+        if cellular is not None:
+            try:
                 cellular.disconnect()
-                cellular, route, synced = None, None, False
-            if route == "WIFI" and not wifi.sta.isconnected():
-                route, synced = None, False
-            if route is None:
-                # Saved Wi-Fi can recover while LTE is in backoff.
-                if wifi.sta.isconnected():
-                    route = "WIFI"
-                elif due(last_lte, 120000):
-                    wifi.close()
-                    wifi.sta.active(False)
+            except Exception as exc:
+                error_details("LTE_DISCONNECT", exc)
+            cellular = None
+
+    try:
+        while not should_stop():
+            stage = "LINK_CHECK"
+            try:
+                if route == "LTE" and not cellular.ppp.isconnected():
+                    release_cellular()
+                    route, synced = None, False
+                    fallback = False
+                if route == "WIFI" and not wifi.sta.isconnected():
+                    route, synced = None, False
+                    last_sta = None
+                if route is None and not fallback:
+                    # One LTE attempt at startup or following LTE link loss.
+                    # Once fallback is entered, do not tear down an active setup
+                    # portal or interrupt an asynchronous STA connection.
+                    stage = "LTE_CONNECT"
                     report(phase="LTE_CONNECTING")
                     try:
+                        wifi.close()
+                        wifi.sta.active(False)
                         cellular = open_board_cellular(clock)
                         cellular.connect(settings["apn"], register_timeout_ms=15000,
                                          ppp_timeout_ms=15000)
                         route = "LTE"
-                    except Exception:
-                        if cellular is not None:
-                            cellular.disconnect()
-                        cellular = None
+                    except Exception as exc:
+                        error_details(stage, exc)
+                        release_cellular()
+                        fallback = True
                         last_sta = None
-                    last_lte = clock.ticks_ms()
-                if route is None:
-                    wifi.open()
-                    report(phase="WIFI_FALLBACK")
-                    changed = wifi.poll()
-                    if changed or due(last_sta, 30000):
-                        last_sta = clock.ticks_ms()
-                        saved = load_wifi()
-                        if saved:
-                            wifi.sta.active(True)
-                            wifi.sta.disconnect()
-                            wifi.sta.connect(*saved)
-            if route:
-                wifi.close()
-                if not synced:
+                if route is None and fallback:
+                    stage = "STA_LINK_CHECK"
+                    if wifi.sta.active() and wifi.sta.isconnected():
+                        route = "WIFI"
+                    else:
+                        # An AP socket failure must not block saved STA credentials.
+                        changed = False
+                        try:
+                            wifi.open()
+                            changed = wifi.poll()
+                        except Exception as exc:
+                            error_details("AP_PORTAL", exc)
+                            try:
+                                wifi.close()
+                            except Exception:
+                                pass
+                        if changed or due(last_sta, 30000):
+                            last_sta = clock.ticks_ms()
+                            saved = load_wifi()
+                            if saved:
+                                stage = "STA_CONNECT"
+                                try:
+                                    wifi.sta.active(True)
+                                    # First connect does not need disconnect().
+                                    # On retry cancel any stale attempt, but tolerate
+                                    # the older firmware's not-connected error.
+                                    try:
+                                        wifi.sta.disconnect()
+                                    except OSError:
+                                        pass
+                                    wifi.sta.connect(*saved)
+                                except Exception as exc:
+                                    error_details(stage, exc)
+                                    report(phase="STA_RETRY")
+                                    clock.sleep_ms(1000)
+                                    continue
+                        if wifi.sta.active() and wifi.sta.isconnected():
+                            route = "WIFI"
+                if route:
+                    stage = "AP_CLOSE"
                     try:
-                        import ntptime
-                        ntptime.settime()
-                    except Exception:
-                        pass
-                    synced = True
-                    print("Uplink route:", route)
-                if settings.get("uploadEnabled") is True and due(last_upload, 5000):
-                    last_upload = clock.ticks_ms()
-                    status = upload_one(queue, load_identity(),
-                                        create_verified_transport(load_cloud_profile()))
-                    if status not in (None, 200, 201):
-                        print("Upload retained; HTTP status:", status)
-                        clock.sleep_ms(30000)
-            report(route, "LINK_UP" if route else "WIFI_FALLBACK")
-        except Exception as exc:
-            print("Uplink unavailable:", type(exc).__name__)
-            if cellular is not None:
-                try:
-                    cellular.disconnect()
-                except Exception:
-                    pass
-                cellular = None
-            if route == "WIFI":
-                wifi.sta.disconnect()
-                last_sta = None
-            route, synced = None, False
-            report(phase="RETRY")
-            clock.sleep_ms(5000)
-        clock.sleep_ms(1000)
-
-    # Release interfaces after a requested stop (network calls can take time).
-    if cellular is not None:
+                        wifi.close()
+                    except Exception as exc:
+                        error_details(stage, exc)
+                    report(route, "LINK_UP")
+                    if not synced:
+                        try:
+                            import ntptime
+                            ntptime.settime()
+                        except Exception:
+                            pass
+                        synced = True
+                        print("Uplink route:", route)
+                    if settings.get("uploadEnabled") is True and due(last_upload, 5000):
+                        last_upload = clock.ticks_ms()
+                        stage = "UPLOAD"
+                        try:
+                            status = upload_one(queue, load_identity(),
+                                                create_verified_transport(load_cloud_profile()))
+                            if status not in (None, 200, 201):
+                                print("Upload retained; HTTP status:", status)
+                        except Exception as exc:
+                            error_details(stage, exc)
+                else:
+                    report(phase="STA_CONNECTING" if wifi.sta.active() else "WIFI_FALLBACK")
+            except Exception as exc:
+                error_details(stage, exc)
+                release_cellular()
+                route, synced = None, False
+                fallback = True
+                report(phase="RETRY")
+                clock.sleep_ms(5000)
+            clock.sleep_ms(1000)
+    finally:
+        release_cellular()
         try:
-            cellular.disconnect()
-        except Exception:
-            pass
-    wifi.close()
-    wifi.sta.active(False)
-    report(phase="STOPPED")
+            wifi.close()
+        except Exception as exc:
+            error_details("AP_CLOSE", exc)
+        try:
+            wifi.sta.active(False)
+        except Exception as exc:
+            error_details("STA_STOP", exc)
+        report(phase="STOPPED")

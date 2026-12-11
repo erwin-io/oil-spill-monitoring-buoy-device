@@ -61,6 +61,10 @@ class WifiSetup:
                 self.ap.config(essid=self.name, password=self.password, authmode=3)
             server = socket.socket()
             try:
+                try:
+                    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                except (AttributeError, OSError):
+                    pass
                 server.bind((self.ap.ifconfig()[0], 80))
                 server.listen(1)
                 server.settimeout(0.1)
@@ -73,10 +77,14 @@ class WifiSetup:
             raise
 
     def close(self):
-        if self.server:
-            self.server.close()
-            self.server = None
-        self.ap.active(False)
+        server = self.server
+        self.server = None
+        try:
+            if server is not None:
+                server.close()
+        finally:
+            if self.ap.active():
+                self.ap.active(False)
 
     def poll(self):
         if self.server is None:
