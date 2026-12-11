@@ -134,7 +134,17 @@ def relay(pin_number, active_low):
 def detection_status(record, model):
     """Serial-only experimental output; never upgrades official classification."""
     label, score, reason = (None, None, "MODEL_UNAVAILABLE") if model is None else model.assess(record)
+    # Official classification uses only the guarded assessment.
     classify(record, model, (label, score, reason))
+    # For the bench display only, expose the raw binary candidate even
+    # when support/confidence gates reject it. Never persist this as truth.
+    if model is not None and reason in ("SPECTRUM_OUTSIDE_TRAINING_RANGE", "LOW_MODEL_CONFIDENCE"):
+        try:
+            raw_label, raw_score = model.predict(record)
+            if raw_label in ("NORMAL", "PETROLEUM_OIL"):
+                label, score = raw_label, raw_score
+        except (ValueError, KeyError, TypeError, MemoryError):
+            pass
     return {"classification": record["classification"], "candidateLabel": label,
             "modelScore": score, "predictionReason": reason,
             "benchValidated": bool(model and model.accepted),
@@ -144,11 +154,12 @@ def detection_status(record, model):
 def format_oil_prediction(status):
     """Binary candidate display, never a substitute for validated classification."""
     label = status.get("candidateLabel")
-    oil = {"PETROLEUM_OIL": "YES", "NORMAL": "NO"}.get(label, "UNKNOWN")
+    oil = {"PETROLEUM_OIL": "YES", "NORMAL": "NO"}.get(label, "UNAVAILABLE")
     score = status.get("modelScore")
     lines = ["OIL: " + oil,
              "Model score: " + ("%.2f%%" % (score * 100) if score is not None else "N/A")]
     if status.get("predictionReason"):
+        lines.append("Reliability: REJECTED - DO NOT USE AS CONFIRMED DETECTION")
         lines.append("Reason: " + status["predictionReason"])
     if status.get("benchValidated"):
         lines.append("Validated classification: " + status["classification"])

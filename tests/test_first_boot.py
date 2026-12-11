@@ -132,7 +132,7 @@ class FirstBootTests(unittest.TestCase):
             status["candidateLabel"] = label
             status["modelScore"] = None
             out = monitor.format_live_result(status, "sample", False)
-            self.assertIn("OIL: UNKNOWN", out)
+            self.assertIn("OIL: UNAVAILABLE", out)
             self.assertIn("Local record: NOT SAVED", out)
 
     def test_approved_display_retains_classification(self):
@@ -191,5 +191,32 @@ class FirstBootTests(unittest.TestCase):
         status = {"candidateLabel": None, "modelScore": None,
                   "benchValidated": False, "predictionReason": "SPECTRUM_OUTSIDE_TRAINING_RANGE"}
         result = monitor.format_oil_prediction(status)
-        self.assertIn("OIL: UNKNOWN", result)
+        self.assertIn("OIL: UNAVAILABLE", result)
         self.assertIn("Reason: SPECTRUM_OUTSIDE_TRAINING_RANGE", result)
+
+    def test_rejected_binary_prediction_visible_but_never_classified(self):
+        from unittest.mock import Mock
+        for label, display in (("NORMAL", "NO"), ("PETROLEUM_OIL", "YES")):
+            for reason in ("SPECTRUM_OUTSIDE_TRAINING_RANGE", "LOW_MODEL_CONFIDENCE"):
+                model = Mock(accepted=True)
+                model.assess.return_value = (None, None, reason)
+                model.predict.return_value = (label, .51)
+                record = {"classification": "INCONCLUSIVE", "qualityFlags": [], "uvOn": {}}
+                result = monitor.detection_status(record, model)
+                out = monitor.format_oil_prediction(result)
+                self.assertIn("OIL: " + display, out)
+                self.assertIn("Model score: 51.00%", out)
+                self.assertIn("Reliability: REJECTED", out)
+                self.assertIn(reason, record["qualityFlags"])
+                self.assertEqual(record["classification"], "INCONCLUSIVE")
+                self.assertNotIn("candidateLabel", record)
+
+    def test_missing_invalid_and_interference_do_not_fabricate_binary_prediction(self):
+        from unittest.mock import Mock
+        for reason in ("MODEL_INPUT_INVALID", "MODEL_INTERFERENCE"):
+            model = Mock(accepted=False)
+            model.assess.return_value = (None, None, reason)
+            record = {"classification": "INCONCLUSIVE", "qualityFlags": [], "uvOn": {}}
+            status = monitor.detection_status(record, model)
+            model.predict.assert_not_called()
+            self.assertIn("OIL: UNAVAILABLE", monitor.format_oil_prediction(status))
