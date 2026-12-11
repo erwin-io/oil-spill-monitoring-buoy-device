@@ -1,4 +1,4 @@
-"""LTE-first uplink, protected AP setup and saved STA fallback.
+"""Always-on protected AP and STA, with LTE fallback.
 Runs separately from sampling. Never controls relays.
 """
 import json
@@ -71,8 +71,9 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None):
     report(phase="STARTING")
     cellular = None
     route = None
-    fallback = False
     last_sta = last_upload = None
+    lte_attempted = False
+    offline_since = clock.ticks_ms()
     synced = False
 
     def due(last, interval):
@@ -89,77 +90,70 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None):
 
     try:
         while not should_stop():
-            stage = "LINK_CHECK"
+            stage = "WIFI_SETUP"
             try:
-                if route == "LTE" and not cellular.ppp.isconnected():
-                    release_cellular()
-                    route, synced = None, False
-                    fallback = False
-                if route == "WIFI" and not wifi.sta.isconnected():
-                    route, synced = None, False
-                    last_sta = None
-                if route is None and not fallback:
-                    # One LTE attempt at startup or following LTE link loss.
-                    # Once fallback is entered, do not tear down an active setup
-                    # portal or interrupt an asynchronous STA connection.
-                    stage = "LTE_CONNECT"
-                    report(phase="LTE_CONNECTING")
+                # Both interfaces stay active irrespective of menu or link route.
+                # The HTTP listener is bound only to the password-protected AP IP.
+                if not wifi.sta.active():
+                    wifi.sta.active(True)
+                changed = False
+                try:
+                    wifi.open()
+                    changed = wifi.poll()
+                except Exception as exc:
+                    error_details("AP_PORTAL", exc)
                     try:
                         wifi.close()
-                        wifi.sta.active(False)
-                        cellular = open_board_cellular(clock)
-                        cellular.connect(settings["apn"], register_timeout_ms=15000,
-                                         ppp_timeout_ms=15000)
-                        route = "LTE"
-                    except Exception as exc:
-                        error_details(stage, exc)
-                        release_cellular()
-                        fallback = True
-                        last_sta = None
-                if route is None and fallback:
-                    stage = "STA_LINK_CHECK"
-                    if wifi.sta.active() and wifi.sta.isconnected():
-                        route = "WIFI"
-                    else:
-                        # An AP socket failure must not block saved STA credentials.
-                        changed = False
+                    except Exception:
+                        pass
+                stage = "STA_LINK_CHECK"
+                saved = load_wifi()
+                if changed or (not wifi.sta.isconnected() and due(last_sta, 30000)):
+                    last_sta = clock.ticks_ms()
+                    if saved:
+                        stage = "STA_CONNECT"
                         try:
-                            wifi.open()
-                            changed = wifi.poll()
-                        except Exception as exc:
-                            error_details("AP_PORTAL", exc)
                             try:
-                                wifi.close()
-                            except Exception:
+                                wifi.sta.disconnect()
+                            except OSError:
                                 pass
-                        if changed or due(last_sta, 30000):
-                            last_sta = clock.ticks_ms()
-                            saved = load_wifi()
-                            if saved:
-                                stage = "STA_CONNECT"
-                                try:
-                                    wifi.sta.active(True)
-                                    # First connect does not need disconnect().
-                                    # On retry cancel any stale attempt, but tolerate
-                                    # the older firmware's not-connected error.
-                                    try:
-                                        wifi.sta.disconnect()
-                                    except OSError:
-                                        pass
-                                    wifi.sta.connect(*saved)
-                                except Exception as exc:
-                                    error_details(stage, exc)
-                                    report(phase="STA_RETRY")
-                                    clock.sleep_ms(1000)
-                                    continue
-                        if wifi.sta.active() and wifi.sta.isconnected():
-                            route = "WIFI"
+                            wifi.sta.connect(*saved)
+                        except Exception as exc:
+                            error_details(stage, exc)
+                            report(route if route == "LTE" else None, "STA_RETRY")
+                previous = route
+                if wifi.sta.isconnected():
+                    # Prefer the connected STA; avoid competing default routes.
+                    release_cellular()
+                    route = "WIFI"
+                    lte_attempted = False
+                    offline_since = clock.ticks_ms()
+                elif cellular is not None and cellular.ppp.isconnected():
+                    route = "LTE"
+                else:
+                    if cellular is not None:
+                        release_cellular()
+                        lte_attempted = False
+                        offline_since = clock.ticks_ms()
+                    if previous == "WIFI":
+                        offline_since = clock.ticks_ms()
+                    route = None
+                    # Saved Wi-Fi gets a connection window. With no saved
+                    # credentials, attempt LTE immediately. Never disable AP/STA.
+                    if not lte_attempted and (not saved or due(offline_since, 30000)):
+                        lte_attempted = True
+                        report(phase="LTE_CONNECTING")
+                        try:
+                            cellular = open_board_cellular(clock)
+                            cellular.connect(settings["apn"], register_timeout_ms=15000,
+                                             ppp_timeout_ms=15000)
+                            route = "LTE"
+                        except Exception as exc:
+                            error_details("LTE_CONNECT", exc)
+                            release_cellular()
+                if previous != route:
+                    synced = False
                 if route:
-                    stage = "AP_CLOSE"
-                    try:
-                        wifi.close()
-                    except Exception as exc:
-                        error_details(stage, exc)
                     report(route, "LINK_UP")
                     if not synced:
                         try:
@@ -171,21 +165,19 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None):
                         print("Uplink route:", route)
                     if settings.get("uploadEnabled") is True and due(last_upload, 5000):
                         last_upload = clock.ticks_ms()
-                        stage = "UPLOAD"
                         try:
                             status = upload_one(queue, load_identity(),
                                                 create_verified_transport(load_cloud_profile()))
                             if status not in (None, 200, 201):
                                 print("Upload retained; HTTP status:", status)
                         except Exception as exc:
-                            error_details(stage, exc)
+                            error_details("UPLOAD", exc)
                 else:
-                    report(phase="STA_CONNECTING" if wifi.sta.active() else "WIFI_FALLBACK")
+                    report(phase="STA_CONNECTING" if saved else "WIFI_SETUP")
             except Exception as exc:
                 error_details(stage, exc)
                 release_cellular()
                 route, synced = None, False
-                fallback = True
                 report(phase="RETRY")
                 clock.sleep_ms(5000)
             clock.sleep_ms(1000)

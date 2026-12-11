@@ -185,23 +185,52 @@ def format_live_result(status, measurement_id, saved):
     ))
 
 
-def run():
-    """Autonomous runtime; starts on power-up after one-time commissioning."""
-    # No hardware or networking initialization until verified settings exist.
-    settings = startup_settings()
+class NetworkRuntime:
+    """One network worker per menu/standalone runtime, independent of sensing."""
+    def __init__(self, settings, clock):
+        self.settings = settings
+        self.clock = clock
+        self.queue = MeasurementQueue()
+        self.stopped = False
+        self.started = False
+        self.status = {"route": "UNKNOWN", "phase": "NOT_STARTED",
+                       "ap": {"active": None}, "sta": {"active": None, "connected": None}}
+
+    def update(self, status):
+        self.status = status
+
+    def start(self):
+        if self.started or self.stopped:
+            return
+        self.started = True
+        try:
+            import _thread
+            from services.uplink import worker
+            _thread.start_new_thread(worker, (self.clock, self.queue, self.settings,
+                                              lambda: self.stopped, self.update))
+        except Exception:
+            self.status["phase"] = "WORKER_START_FAILED"
+            print("Uplink unavailable; local monitoring continues")
+
+    def stop(self):
+        self.stopped = True
+
+
+def run(network=None, pump=None):
+    """Standalone sensing or menu sensing sharing the boot network worker."""
+    settings = network.settings if network is not None else startup_settings()
     if settings is None:
         return
     from machine import I2C, Pin
-    import _thread
-    clock = SystemClock()
-    pump = relay(PUMP_PIN, settings["pumpActiveLow"])
-    stopped = [False]
-    net_status = [{"route": "UNKNOWN", "phase": "NOT_STARTED",
-                   "ap": {"active": None}, "sta": {"active": None, "connected": None}}]
-    def update_network(status):
-        net_status[0] = status
+    clock = network.clock if network is not None else SystemClock()
+    if pump is None:
+        pump = relay(PUMP_PIN, settings["pumpActiveLow"])
+    owns_network = network is None
     try:
-        queue = MeasurementQueue()
+        if owns_network:
+            network = NetworkRuntime(settings, clock)
+        network.start()
+        queue = network.queue
         # Legacy queues remain on flash and are never uploaded under the new schema.
         boot_id = uid()
         cycle = None
@@ -215,12 +244,6 @@ def run():
             print("Random Forest: insufficient heap; collecting calibration data")
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             print("Random Forest: no compatible model; collecting calibration data")
-        try:
-            from services.uplink import worker
-            _thread.start_new_thread(worker, (clock, queue, settings, lambda: stopped[0], update_network))
-        except Exception:
-            net_status[0]["phase"] = "WORKER_START_FAILED"
-            print("Uplink unavailable; local monitoring continues")
         print("BlueGuard V7 AS7341 monitoring | 256x / 200.16 ms | 90-second cycle | continuous UV (hardware-powered)")
         while True:
             start = clock.ticks_ms()
@@ -234,7 +257,7 @@ def run():
                                "measuredAt": timestamp(), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})
                 result = detection_status(record, model)
-                result["network"] = net_status[0]
+                result["network"] = network.status
                 result["uploadEnabled"] = settings["uploadEnabled"]
                 saved = False
                 try:
@@ -249,5 +272,6 @@ def run():
             while clock.ticks_diff(clock.ticks_ms(), start) < CYCLE_MS:
                 clock.sleep_ms(100)
     finally:
-        stopped[0] = True
         pump(False)
+        if owns_network and network is not None:
+            network.stop()

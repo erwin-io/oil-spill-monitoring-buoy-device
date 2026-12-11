@@ -141,3 +141,48 @@ class FirstBootTests(unittest.TestCase):
         out = monitor.format_oil_prediction(result)
         self.assertIn("OIL: YES", out)
         self.assertIn("Validated classification: INCONCLUSIVE", out)
+
+    def test_network_runtime_starts_only_once_and_stops_explicitly(self):
+        from unittest.mock import Mock
+        clock = Mock()
+        settings = {"uploadEnabled": False}
+        with patch.object(monitor, "MeasurementQueue") as queue, \
+             patch("_thread.start_new_thread") as start:
+            runtime = monitor.NetworkRuntime(settings, clock)
+            runtime.start()
+            runtime.start()
+            start.assert_called_once()
+            args = start.call_args.args[1]
+            self.assertIs(args[1], runtime.queue)
+            self.assertFalse(args[3]())
+            args[4]({"route": "WIFI"})
+            self.assertEqual(runtime.status["route"], "WIFI")
+            runtime.stop()
+            self.assertTrue(args[3]())
+            runtime.start()
+            start.assert_called_once()
+            queue.assert_called_once()
+
+    def test_menu_autonomous_reuses_network_worker(self):
+        from unittest.mock import Mock
+        import sys
+        import main
+        settings = {"pumpActiveLow": True}
+        network = Mock()
+        pump = Mock()
+        machine = Mock()
+        def visit_menu(factory, relay, autonomous):
+            network.start.assert_called_once()
+            autonomous()
+            autonomous()
+            network.stop.assert_not_called()
+        with patch.dict(sys.modules, {"machine": machine}), \
+             patch.object(monitor, "startup_settings", return_value=settings), \
+             patch.object(monitor, "relay", return_value=pump), \
+             patch.object(monitor, "NetworkRuntime", return_value=network), \
+             patch.object(monitor, "run") as run, \
+             patch("app.terminal.menu", side_effect=visit_menu):
+            main.run_terminal()
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args.kwargs, {"network": network, "pump": pump})
+        network.stop.assert_called_once()

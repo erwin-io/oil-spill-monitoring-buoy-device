@@ -2,7 +2,7 @@
 import sys
 
 def run_terminal():
-    from app.monitor import startup_settings, relay, run
+    from app.monitor import startup_settings, relay, run, NetworkRuntime
     from app.runtime import SystemClock
     from app.sampling import SamplingCycle
     from app.terminal import menu
@@ -13,21 +13,21 @@ def run_terminal():
     if settings is None:
         return
     pump = relay(PUMP_PIN, settings["pumpActiveLow"])
+    network = None
     try:
         clock = SystemClock()
+        network = NetworkRuntime(settings, clock)
+        network.start()
         def cycle_factory():
             bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
             return SamplingCycle(clock, pump, SpectralSensor(bus, clock))
-        started = [False]
         def autonomous():
-            if started[0]:
-                print("Restart before entering autonomous mode again; the previous uplink worker may still be shutting down.")
-                return
-            started[0] = True
-            run()
+            run(network=network, pump=pump)
         menu(cycle_factory, pump, autonomous)
     finally:
         pump(False)
+        if network is not None:
+            network.stop()
 
 if __name__ == "__main__":
     if sys.implementation.name == "micropython":

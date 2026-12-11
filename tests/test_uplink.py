@@ -114,6 +114,8 @@ class UplinkTests(unittest.TestCase):
         self.assertEqual(lte.call_count, 1)
         self.assertEqual(state["attempts"], 2)
         self.assertTrue(any(s["phase"] == "STA_RETRY" and s["ap"]["active"] for s in snapshots))
-        self.assertTrue(any(s["route"] == "WIFI" and s["sta"]["connected"] and not s["ap"]["active"]
+        self.assertTrue(any(s["route"] == "WIFI" and s["sta"]["connected"] and s["ap"]["active"]
                             for s in snapshots))
+        self.assertTrue(all(s["ap"]["active"] and s["sta"]["active"]
+                            for s in snapshots if s["phase"] not in ("STARTING", "STOPPED")))
         self.assertEqual(snapshots[-1]["phase"], "STOPPED")
