@@ -133,15 +133,12 @@ def relay(pin_number, active_low):
 
 def detection_status(record, model):
     """Serial-only experimental output; never upgrades official classification."""
-    status = {"classification": record["classification"], "candidateLabel": None,
-              "modelScore": None, "benchValidated": bool(model and model.accepted),
-              "qualityFlags": record["qualityFlags"], "uvOn": record["uvOn"]}
-    if model is not None:
-        try:
-            status["candidateLabel"], status["modelScore"] = model.predict(record)
-        except (ValueError, KeyError, TypeError, MemoryError):
-            status["predictionError"] = "MODEL_INFERENCE_FAILED"
-    return status
+    label, score, reason = (None, None, "MODEL_UNAVAILABLE") if model is None else model.assess(record)
+    classify(record, model, (label, score, reason))
+    return {"classification": record["classification"], "candidateLabel": label,
+            "modelScore": score, "predictionReason": reason,
+            "benchValidated": bool(model and model.accepted),
+            "qualityFlags": record["qualityFlags"], "uvOn": record["uvOn"]}
 
 
 def format_oil_prediction(status):
@@ -151,6 +148,8 @@ def format_oil_prediction(status):
     score = status.get("modelScore")
     lines = ["OIL: " + oil,
              "Model score: " + ("%.2f%%" % (score * 100) if score is not None else "N/A")]
+    if status.get("predictionReason"):
+        lines.append("Reason: " + status["predictionReason"])
     if status.get("benchValidated"):
         lines.append("Validated classification: " + status["classification"])
     else:
@@ -252,7 +251,7 @@ def run(network=None, pump=None):
                     bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
                     sensor = SpectralSensor(bus, clock)
                     cycle = SamplingCycle(clock, pump, sensor)
-                record = classify(cycle.run(), model)
+                record = cycle.run()
                 record.update({"measurementId": uid(),
                                "measuredAt": timestamp(), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})

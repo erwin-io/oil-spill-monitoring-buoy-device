@@ -74,8 +74,8 @@ class TerminalTests(unittest.TestCase):
     def test_unapproved_prediction_never_classifies(self):
         class Model:
             accepted = False
-            def predict(self, record):
-                return "PETROLEUM_OIL", 0.99
+            def assess(self, record):
+                return "PETROLEUM_OIL", 0.99, None
         out = []
         prediction(self.cycle, self.reader("YES"), out.append, Model)
         self.assertIn("OIL: YES", out[0])

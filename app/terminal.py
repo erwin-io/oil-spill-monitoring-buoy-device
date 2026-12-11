@@ -5,7 +5,7 @@ from app.dataset_recorder import (metadata, record_samples, append_record,
 from app.sampling import spectrum
 from app.runtime import SystemClock
 from config import DEFAULT_RECORD_COUNT
-from services.edge_model import load_model, classify, LABELS
+from services.edge_model import load_model, LABELS
 
 MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\n"
         "P = Prediction test\nA = Autonomous monitoring\n"
@@ -84,8 +84,6 @@ def prediction(cycle, read=input, output=print, loader=load_model):
     if read("Confirm unseen sample, primed pump and enclosed UV (YES) > ").strip() != "YES":
         return
     record = cycle.run()
-    if model.accepted:
-        classify(record, model)
     from app.monitor import detection_status, format_oil_prediction
     result = detection_status(record, model)
     output(format_oil_prediction(result))

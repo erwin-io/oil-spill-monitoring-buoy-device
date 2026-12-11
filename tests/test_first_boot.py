@@ -105,7 +105,7 @@ class FirstBootTests(unittest.TestCase):
     def test_live_candidate_does_not_upgrade_unvalidated_classification(self):
         from unittest.mock import Mock
         model = Mock(accepted=False)
-        model.predict.return_value = ("PETROLEUM_OIL", 0.93)
+        model.assess.return_value = ("PETROLEUM_OIL", 0.93, None)
         record = {"classification": "INCONCLUSIVE", "qualityFlags": ["MODEL_NOT_VALIDATED"], "uvOn": {}}
         status = monitor.detection_status(record, model)
         self.assertEqual(status["candidateLabel"], "PETROLEUM_OIL")
@@ -186,3 +186,10 @@ class FirstBootTests(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         self.assertEqual(run.call_args.kwargs, {"network": network, "pump": pump})
         network.stop.assert_called_once()
+
+    def test_readable_novel_spectrum_is_unknown_not_oil_or_clean(self):
+        status = {"candidateLabel": None, "modelScore": None,
+                  "benchValidated": False, "predictionReason": "SPECTRUM_OUTSIDE_TRAINING_RANGE"}
+        result = monitor.format_oil_prediction(status)
+        self.assertIn("OIL: UNKNOWN", result)
+        self.assertIn("Reason: SPECTRUM_OUTSIDE_TRAINING_RANGE", result)
