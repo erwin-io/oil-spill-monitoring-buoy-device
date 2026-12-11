@@ -220,3 +220,39 @@ class FirstBootTests(unittest.TestCase):
             status = monitor.detection_status(record, model)
             model.predict.assert_not_called()
             self.assertIn("OIL: UNAVAILABLE", monitor.format_oil_prediction(status))
+
+    def test_pump_timer_cuts_power_and_latches(self):
+        from unittest.mock import Mock
+        pin, timer = Mock(), Mock()
+        pump = monitor.PumpDeadline(pin, 1, timer, 0)
+        pump(True)
+        timer.init.assert_called_once_with(period=62000, mode=0, callback=pump.expire)
+        pin.value.assert_called_with(0)
+        pump.expire(timer)
+        pin.value.assert_called_with(1)
+        pump(False)
+        with self.assertRaises(RuntimeError):
+            pump(True)
+        pin.value.assert_called_with(1)
+
+    def test_timer_arm_failure_never_energizes_pump(self):
+        from unittest.mock import Mock
+        pin, timer = Mock(), Mock()
+        timer.init.side_effect = OSError("timer failed")
+        pump = monitor.PumpDeadline(pin, 1, timer, 0)
+        with self.assertRaises(OSError):
+            pump(True)
+        self.assertTrue(all(c.args == (1,) for c in pin.value.call_args_list))
+
+    def test_publish_result_before_storage_and_report_failure(self):
+        from unittest.mock import Mock
+        messages = []
+        queue = Mock()
+        def save(record):
+            self.assertIn("OIL: YES", messages[0])
+            self.assertIn("Local record: PENDING", messages[0])
+            raise OSError("full")
+        queue.save.side_effect = save
+        result = {"candidateLabel": "PETROLEUM_OIL", "modelScore": .9}
+        self.assertFalse(monitor.publish_live_result(result, {"measurementId": "x"}, queue, messages.append))
+        self.assertIn("Local record: NOT SAVED", messages[-1])

@@ -31,9 +31,17 @@ class SamplingCycle:
         start = clock.ticks_ms()
         def elapsed():
             return clock.ticks_diff(clock.ticks_ms(), start)
+        def check_pump():
+            check = getattr(self.pump, "check", None)
+            if check is not None:
+                check()
         def wait_until(target):
-            while elapsed() < target:
-                clock.sleep_ms(min(50, target - elapsed()))
+            while True:
+                check_pump()
+                remaining = target - elapsed()
+                if remaining <= 0:
+                    return
+                clock.sleep_ms(min(50, remaining))
         def report(message):
             if progress is not None:
                 progress(message)
@@ -52,11 +60,13 @@ class SamplingCycle:
                 if before > 59000 - MAX_SPECTRUM_MS:
                     raise ValueError("Insufficient time for spectrum")
                 values.append(spectrum(self.sensor))
+                check_pump()
                 if elapsed() - before > MAX_SPECTRUM_MS or elapsed() >= 59000:
                     raise ValueError("Spectrum outside acquisition window")
                 report("AS7341: spectrum %d/%d acquired" % (index + 1, REPEATS))
             report("Sampling complete; finishing pump cycle")
             wait_until(PUMP_MS)
+            check_pump()
         finally:
             self.pump(False)
         report("Pump OFF; calculating median spectrum")

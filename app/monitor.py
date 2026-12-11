@@ -124,11 +124,51 @@ def startup_settings(path=SETTINGS_PATH, output=print):
         return None
 
 
+class PumpDeadline:
+    """Best-effort independent timer cutout, latched until reboot.
+
+    ESP32 MicroPython timer callbacks can be delayed by a stalled VM.
+    This is not a hardware safety interlock.
+    """
+    def __init__(self, pin, off, timer, one_shot):
+        self.pin, self.off, self.timer = pin, off, timer
+        self.one_shot = one_shot
+        self.tripped = False
+        self.pin.value(self.off)
+
+    def expire(self, timer):
+        self.pin.value(self.off)
+        self.tripped = True
+
+    def check(self):
+        if self.tripped:
+            raise RuntimeError("Pump deadline exceeded; restart only after checking hardware")
+
+    def __call__(self, enabled):
+        if not enabled:
+            # De-energize before cancelling timer, even on exceptions.
+            self.pin.value(self.off)
+            self.timer.deinit()
+            return
+        self.check()
+        self.pin.value(self.off)
+        self.timer.deinit()
+        self.timer.init(period=62000, mode=self.one_shot, callback=self.expire)
+        try:
+            self.check()
+            self.pin.value(1 - self.off)
+            self.check()
+        except BaseException:
+            self.pin.value(self.off)
+            self.timer.deinit()
+            raise
+
+
 def relay(pin_number, active_low):
-    from machine import Pin
+    from machine import Pin, Timer
     off = int(active_low)
     pin = Pin(pin_number, Pin.OUT, value=off)
-    return lambda enabled: pin.value(1-off if enabled else off)
+    return PumpDeadline(pin, off, Timer(0), Timer.ONE_SHOT)
 
 
 def detection_status(record, model):
@@ -188,11 +228,23 @@ def format_live_result(status, measurement_id, saved):
          on_off(sta.get("active")), connected(sta.get("connected"))),
         "AP IP: %s | STA IP: %s" % (ap.get("ip") or "-", sta.get("ip") or "-"),
         "Cloud upload: " + ("ENABLED" if status.get("uploadEnabled") else "DISABLED"),
-        "Local record: " + ("SAVED" if saved else "NOT SAVED"),
+        "Local record: " + ("PENDING" if saved is None else ("SAVED" if saved else "NOT SAVED")),
         "Measurement ID: " + measurement_id,
         "Quality flags: " + (", ".join(status.get("qualityFlags", [])) or "NONE"),
         "====================================",
     ))
+
+
+def publish_live_result(status, record, queue, output=print):
+    """Do not hide live predictions behind slow or failed flash writes."""
+    output(format_live_result(status, record["measurementId"], None))
+    try:
+        queue.save(record)
+    except Exception as exc:
+        output("Local record: NOT SAVED (" + type(exc).__name__ + ")")
+        return False
+    output("Local record: SAVED")
+    return True
 
 
 class NetworkRuntime:
@@ -274,17 +326,12 @@ def run(network=None, pump=None):
                 print("Prediction complete")
                 result["network"] = network.status
                 result["uploadEnabled"] = settings["uploadEnabled"]
-                saved = False
-                try:
-                    print("Saving local measurement")
-                    queue.save(record)
-                    saved = True
-                except Exception as exc:
-                    print("Local storage failed:", type(exc).__name__)
-                print(format_live_result(result, record["measurementId"], saved))
+                publish_live_result(result, record, queue)
             except Exception as exc:
-                cycle = None
+                pump(False)
                 print("Cycle failed:", type(exc).__name__, str(exc))
+                print("Monitoring stopped; pump OFF command issued. Check hardware before restarting.")
+                return
             remaining = max(0, CYCLE_MS - clock.ticks_diff(clock.ticks_ms(), start))
             print("Pump OFF; next cycle in approximately %d seconds" % ((remaining + 999) // 1000))
             while clock.ticks_diff(clock.ticks_ms(), start) < CYCLE_MS:

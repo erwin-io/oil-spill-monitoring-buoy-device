@@ -84,3 +84,17 @@ class SamplingTests(unittest.TestCase):
             cycle.run(progress=messages.append)
         self.assertEqual(messages[-1], "AS7341: reading spectrum 1/5")
         self.assertFalse(state["pump"])
+
+    def test_cutout_during_sampling_aborts_and_turns_pump_off(self):
+        cycle, clock, state = self.setup_cycle()
+        class Pump:
+            def __call__(self, enabled):
+                state["pump"] = enabled
+            def check(self):
+                if clock.now >= 31000:
+                    raise RuntimeError("cutout")
+        cycle.pump = Pump()
+        with self.assertRaises(RuntimeError):
+            cycle.run()
+        self.assertFalse(state["pump"])
+        self.assertEqual(len(cycle.sensor.reads), 1)
