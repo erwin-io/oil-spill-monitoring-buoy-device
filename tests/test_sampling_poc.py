@@ -63,3 +63,24 @@ class SamplingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cycle.run()
         self.assertEqual(state, {"pump": False, "uv": True})
+
+    def test_progress_keeps_sampling_schedule_and_reports_stages(self):
+        cycle, clock, state = self.setup_cycle()
+        messages = []
+        cycle.run(progress=messages.append)
+        self.assertEqual(clock.now, 60000)
+        self.assertEqual(cycle.sensor.reads, [(t, True) for t in LIT_TIMES])
+        self.assertIn("Filling: 10/30 seconds", messages)
+        self.assertIn("Filling: 20/30 seconds", messages)
+        self.assertIn("AS7341: reading spectrum 5/5", messages)
+        self.assertIn("AS7341: spectrum 5/5 acquired", messages)
+        self.assertEqual(messages[-1], "Pump OFF; calculating median spectrum")
+        self.assertFalse(state["pump"])
+
+    def test_progress_identifies_sensor_fault_and_pump_stays_off(self):
+        cycle, _, state = self.setup_cycle(fail=True)
+        messages = []
+        with self.assertRaises(OSError):
+            cycle.run(progress=messages.append)
+        self.assertEqual(messages[-1], "AS7341: reading spectrum 1/5")
+        self.assertFalse(state["pump"])

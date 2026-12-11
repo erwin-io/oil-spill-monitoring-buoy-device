@@ -258,19 +258,25 @@ def run(network=None, pump=None):
         while True:
             start = clock.ticks_ms()
             try:
+                print("Cycle started")
                 if cycle is None:
+                    print("Initializing AS7341 I2C")
                     bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
                     sensor = SpectralSensor(bus, clock)
                     cycle = SamplingCycle(clock, pump, sensor)
-                record = cycle.run()
+                    print("AS7341 initialized")
+                record = cycle.run(progress=print)
                 record.update({"measurementId": uid(),
                                "measuredAt": timestamp(), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})
+                print("Running Random Forest prediction")
                 result = detection_status(record, model)
+                print("Prediction complete")
                 result["network"] = network.status
                 result["uploadEnabled"] = settings["uploadEnabled"]
                 saved = False
                 try:
+                    print("Saving local measurement")
                     queue.save(record)
                     saved = True
                 except Exception as exc:
@@ -278,7 +284,9 @@ def run(network=None, pump=None):
                 print(format_live_result(result, record["measurementId"], saved))
             except Exception as exc:
                 cycle = None
-                print("Cycle failed:", type(exc).__name__)
+                print("Cycle failed:", type(exc).__name__, str(exc))
+            remaining = max(0, CYCLE_MS - clock.ticks_diff(clock.ticks_ms(), start))
+            print("Pump OFF; next cycle in approximately %d seconds" % ((remaining + 999) // 1000))
             while clock.ticks_diff(clock.ticks_ms(), start) < CYCLE_MS:
                 clock.sleep_ms(100)
     finally:

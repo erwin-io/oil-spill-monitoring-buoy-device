@@ -26,7 +26,7 @@ class SamplingCycle:
     def __init__(self, clock, pump, sensor):
         self.clock, self.pump, self.sensor = clock, pump, sensor
 
-    def run(self, include_raw=False):
+    def run(self, include_raw=False, progress=None):
         clock = self.clock
         start = clock.ticks_ms()
         def elapsed():
@@ -34,20 +34,32 @@ class SamplingCycle:
         def wait_until(target):
             while elapsed() < target:
                 clock.sleep_ms(min(50, target - elapsed()))
+        def report(message):
+            if progress is not None:
+                progress(message)
         values = []
         try:
+            report("Pump ON command; filling optical chamber (30s)")
             self.pump(True)
-            for target in LIT_TIMES:
+            if progress is not None:
+                for target in (10000, 20000):
+                    wait_until(target)
+                    report("Filling: %d/30 seconds" % (target // 1000))
+            for index, target in enumerate(LIT_TIMES):
                 wait_until(target)
+                report("AS7341: reading spectrum %d/%d" % (index + 1, REPEATS))
                 before = elapsed()
                 if before > 59000 - MAX_SPECTRUM_MS:
                     raise ValueError("Insufficient time for spectrum")
                 values.append(spectrum(self.sensor))
                 if elapsed() - before > MAX_SPECTRUM_MS or elapsed() >= 59000:
                     raise ValueError("Spectrum outside acquisition window")
+                report("AS7341: spectrum %d/%d acquired" % (index + 1, REPEATS))
+            report("Sampling complete; finishing pump cycle")
             wait_until(PUMP_MS)
         finally:
             self.pump(False)
+        report("Pump OFF; calculating median spectrum")
         on = {k: median([s[k] for s in values]) for k in CHANNELS}
         record = {"schemaVersion": MEASUREMENT_SCHEMA, "opticalProfile": optical_profile(), "sensor": "AS7341", "excitationMode": "CONTINUOUS_UV",
                   "uvOn": on, "repeatCount": REPEATS, "classification": "INCONCLUSIVE",
