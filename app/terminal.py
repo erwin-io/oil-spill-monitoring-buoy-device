@@ -86,12 +86,12 @@ def prediction(cycle, read=input, output=print, loader=load_model):
     record = cycle.run()
     if model.accepted:
         classify(record, model)
-    label, score = model.predict(record)
-    output(json.dumps({"classification": record["classification"],
-                       "candidateLabel": label, "modelScore": score,
-                       "benchValidated": model.accepted,
-                       "qualityFlags": record["qualityFlags"],
-                       "uvOn": record["uvOn"]}))
+    from app.monitor import detection_status, format_oil_prediction
+    result = detection_status(record, model)
+    output(format_oil_prediction(result))
+    output("AS7341: " + " | ".join("%s: %s" % (key.upper(), result["uvOn"].get(key, "-"))
+                                  for key in ("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8")))
+    output("Quality flags: " + (", ".join(result["qualityFlags"]) or "NONE"))
     output("Model score is not measured accuracy; unapproved candidates are experimental only.")
 
 def menu(cycle_factory, pump, autonomous, read=input, output=print):

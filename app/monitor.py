@@ -144,11 +144,22 @@ def detection_status(record, model):
     return status
 
 
-def format_live_result(status, measurement_id, saved):
-    """Readable serial output only; official and stored classes are unchanged."""
+def format_oil_prediction(status):
+    """Binary candidate display, never a substitute for validated classification."""
     label = status.get("candidateLabel")
     oil = {"PETROLEUM_OIL": "YES", "NORMAL": "NO"}.get(label, "UNKNOWN")
     score = status.get("modelScore")
+    lines = ["OIL: " + oil,
+             "Model score: " + ("%.2f%%" % (score * 100) if score is not None else "N/A")]
+    if status.get("benchValidated"):
+        lines.append("Validated classification: " + status["classification"])
+    else:
+        lines.append("Result type: EXPERIMENTAL MODEL PREDICTION (NOT VALIDATED)")
+    return "\n".join(lines)
+
+
+def format_live_result(status, measurement_id, saved):
+    """Readable serial output only; official and stored classes are unchanged."""
     net = status.get("network", {})
     ap, sta = net.get("ap", {}), net.get("sta", {})
     def on_off(value):
@@ -160,10 +171,7 @@ def format_live_result(status, measurement_id, saved):
                           for key in ("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"))
     return "\n".join((
         "========== LIVE DETECTION ==========",
-        "OIL (MODEL PREDICTION): " + oil,
-        "Model score: " + ("%.2f%%" % (score * 100) if score is not None else "N/A"),
-        "Validation: " + ("BENCH APPROVED" if status.get("benchValidated") else "EXPERIMENTAL / NOT VALIDATED"),
-        "Official result: " + status["classification"],
+        format_oil_prediction(status),
         "AS7341: " + spectrum,
         "Network: %s | AP: %s | STA: %s / %s" %
         (net.get("route", "UNKNOWN"), on_off(ap.get("active")),

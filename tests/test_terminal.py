@@ -78,7 +78,9 @@ class TerminalTests(unittest.TestCase):
                 return "PETROLEUM_OIL", 0.99
         out = []
         prediction(self.cycle, self.reader("YES"), out.append, Model)
-        self.assertIn('"classification": "INCONCLUSIVE"', out[0])
+        self.assertIn("OIL: YES", out[0])
+        self.assertIn("EXPERIMENTAL MODEL PREDICTION (NOT VALIDATED)", out[0])
+        self.assertNotIn("Validated classification:", out[0])
 
     def test_flush_runs_for_60_seconds_and_stops(self):
         from unittest.mock import Mock
