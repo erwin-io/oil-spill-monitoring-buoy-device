@@ -1,7 +1,7 @@
 import unittest
 import tempfile
 from pathlib import Path
-from app.terminal import menu, baseline, calibration, diagnostic, prediction
+from app.terminal import menu, baseline, calibration, diagnostic, prediction, flush
 from app.dataset_recorder import metadata, record_samples, append_record
 from app.sampling import SamplingCycle
 from drivers.as7341 import CHANNELS
@@ -79,3 +79,34 @@ class TerminalTests(unittest.TestCase):
         out = []
         prediction(self.cycle, self.reader("YES"), out.append, Model)
         self.assertIn('"classification": "INCONCLUSIVE"', out[0])
+
+    def test_flush_runs_for_60_seconds_and_stops(self):
+        from unittest.mock import Mock
+        clock = Mock()
+        out = []
+        clock.sleep_ms.side_effect = lambda ms: self.assertTrue(self.state["pump"])
+        flush(self.pump, clock, self.reader("YES"), out.append)
+        self.assertEqual(clock.sleep_ms.call_count, 60)
+        self.assertTrue(all(call.args == (1000,) for call in clock.sleep_ms.call_args_list))
+        self.assertFalse(self.state["pump"])
+        self.assertIn("Flushing: 60 / 60 seconds", out)
+
+    def test_flush_cancel_and_interrupt(self):
+        from unittest.mock import Mock
+        clock = Mock()
+        flush(self.pump, clock, self.reader("NO"), lambda _: None)
+        clock.sleep_ms.assert_not_called()
+        self.assertFalse(self.state["pump"])
+        clock.sleep_ms.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            flush(self.pump, clock, self.reader("YES"), lambda _: None)
+        self.assertFalse(self.state["pump"])
+
+    def test_flush_menu_does_not_initialize_sensor(self):
+        from unittest.mock import Mock, patch
+        factory = Mock(side_effect=AssertionError("must not initialize sensor"))
+        with patch("app.terminal.SystemClock", return_value=Mock()):
+            menu(factory, self.pump, lambda: None,
+                 self.reader("F", "YES", "Q"), lambda _: None)
+        factory.assert_not_called()
+        self.assertFalse(self.state["pump"])

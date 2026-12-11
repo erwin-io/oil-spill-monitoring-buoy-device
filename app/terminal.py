@@ -3,12 +3,31 @@ import json
 from app.dataset_recorder import (metadata, record_samples, append_record,
                                   BASELINE, validate_count)
 from app.sampling import spectrum
+from app.runtime import SystemClock
 from config import DEFAULT_RECORD_COUNT
 from services.edge_model import load_model, classify, LABELS
 
 MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\n"
         "P = Prediction test\nA = Autonomous monitoring\n"
-        "H = Hardware diagnostics\nS = Stop / pump OFF\nQ = Exit to REPL")
+        "H = Hardware diagnostics\nF = Flush water path (60 seconds)\nS = Stop / pump OFF\nQ = Exit to REPL")
+
+def flush(pump, clock, read=input, output=print):
+    """Pump-only rinse; no optical acquisition or dataset changes."""
+    pump(False)
+    output("Flush: 60 seconds with fresh water to separate waste; do not recirculate.")
+    output("Use rated, primed pump. Physically disconnect UV with power OFF before flushing.")
+    if read("Confirm safe flush setup, no combustible fuel hazard (YES) > ").strip() != "YES":
+        output("Flush cancelled; pump OFF.")
+        return
+    try:
+        pump(True)
+        for second in range(1, 61):
+            clock.sleep_ms(1000)
+            output("Flushing: %d / 60 seconds" % second)
+    finally:
+        pump(False)
+    output("Flush completed; pump OFF. Verify water path is clean before sampling.")
+
 
 def diagnostic(cycle, read=input, output=print):
     output("AS7341 spectrum (UV hardware-powered): " + json.dumps(spectrum(cycle.sensor)))
@@ -86,6 +105,9 @@ def menu(cycle_factory, pump, autonomous, read=input, output=print):
                 return
             if cmd == "S":
                 output("STOPPED; pump OFF; UV remains hardware-powered")
+                continue
+            if cmd == "F":
+                flush(pump, SystemClock(), read, output)
                 continue
             if cmd == "A":
                 if read("Confirm autonomous operation is safe (YES) > ").strip() == "YES":
