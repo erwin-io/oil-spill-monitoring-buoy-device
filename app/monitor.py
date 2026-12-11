@@ -144,6 +144,39 @@ def detection_status(record, model):
     return status
 
 
+def format_live_result(status, measurement_id, saved):
+    """Readable serial output only; official and stored classes are unchanged."""
+    label = status.get("candidateLabel")
+    oil = {"PETROLEUM_OIL": "YES", "NORMAL": "NO"}.get(label, "UNKNOWN")
+    score = status.get("modelScore")
+    net = status.get("network", {})
+    ap, sta = net.get("ap", {}), net.get("sta", {})
+    def on_off(value):
+        return "ON" if value is True else ("OFF" if value is False else "UNKNOWN")
+    def connected(value):
+        return "CONNECTED" if value is True else ("DISCONNECTED" if value is False else "UNKNOWN")
+    readings = status.get("uvOn", {})
+    spectrum = " | ".join("%s: %s" % (key.upper(), readings.get(key, "-"))
+                          for key in ("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"))
+    return "\n".join((
+        "========== LIVE DETECTION ==========",
+        "OIL (MODEL PREDICTION): " + oil,
+        "Model score: " + ("%.2f%%" % (score * 100) if score is not None else "N/A"),
+        "Validation: " + ("BENCH APPROVED" if status.get("benchValidated") else "EXPERIMENTAL / NOT VALIDATED"),
+        "Official result: " + status["classification"],
+        "AS7341: " + spectrum,
+        "Network: %s | AP: %s | STA: %s / %s" %
+        (net.get("route", "UNKNOWN"), on_off(ap.get("active")),
+         on_off(sta.get("active")), connected(sta.get("connected"))),
+        "AP IP: %s | STA IP: %s" % (ap.get("ip") or "-", sta.get("ip") or "-"),
+        "Cloud upload: " + ("ENABLED" if status.get("uploadEnabled") else "DISABLED"),
+        "Local record: " + ("SAVED" if saved else "NOT SAVED"),
+        "Measurement ID: " + measurement_id,
+        "Quality flags: " + (", ".join(status.get("qualityFlags", [])) or "NONE"),
+        "====================================",
+    ))
+
+
 def run():
     """Autonomous runtime; starts on power-up after one-time commissioning."""
     # No hardware or networking initialization until verified settings exist.
@@ -192,12 +225,16 @@ def run():
                 record.update({"measurementId": uid(),
                                "measuredAt": timestamp(), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})
-                queue.save(record)
-                print("Optical record saved", record["measurementId"], record["classification"])
                 result = detection_status(record, model)
                 result["network"] = net_status[0]
                 result["uploadEnabled"] = settings["uploadEnabled"]
-                print("Live detection:", json.dumps(result))
+                saved = False
+                try:
+                    queue.save(record)
+                    saved = True
+                except Exception as exc:
+                    print("Local storage failed:", type(exc).__name__)
+                print(format_live_result(result, record["measurementId"], saved))
             except Exception as exc:
                 cycle = None
                 print("Cycle failed:", type(exc).__name__)

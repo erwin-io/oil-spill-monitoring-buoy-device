@@ -38,3 +38,5 @@ Wi-Fi recovery policy: attempt LTE at startup and after LTE loss. Once fallback 
 
 ## Manual flush
 Stop autonomous monitoring with Ctrl+C, then select F in calibration menu. Confirm a safe setup with fresh water, separate waste, rated primed pump, UV physically disconnected with power off, and no combustible fuel hazard. The pump runs for 60 seconds and stops automatically or on Ctrl+C. No sensor initialization, inference, dataset or queue writes. UV is not software controlled. A timed rinse alone does not verify the water path is clean. Reboot before restarting autonomous monitoring if it has already run during this boot.
+
+Live serial output now uses a readable block instead of measurement JSON: OIL (MODEL PREDICTION) YES/NO/UNKNOWN, model score, validation and official classification, F1–F8, AP/STA/route, upload configuration, local save status and measurement ID. YES/NO are experimental candidate labels until validated; UNKNOWN is used for missing predictions or interference. Local storage failures are reported separately so inference remains visible even with a full queue. Stored schema and alert policy are unchanged.

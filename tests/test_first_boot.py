@@ -112,3 +112,25 @@ class FirstBootTests(unittest.TestCase):
         self.assertEqual(status["classification"], "INCONCLUSIVE")
         self.assertFalse(status["benchValidated"])
         self.assertNotIn("candidateLabel", record)
+
+    def test_readable_live_result_distinguishes_prediction_from_validation(self):
+        status = {"classification": "INCONCLUSIVE", "candidateLabel": "PETROLEUM_OIL",
+                  "modelScore": .9250541, "benchValidated": False, "uvOn": {"f1": 344},
+                  "qualityFlags": ["MODEL_NOT_VALIDATED"], "uploadEnabled": False,
+                  "network": {"route": "WIFI", "ap": {"active": False},
+                              "sta": {"active": True, "connected": True, "ip": "192.168.1.2"}}}
+        out = monitor.format_live_result(status, "sample", True)
+        self.assertIn("OIL (MODEL PREDICTION): YES", out)
+        self.assertIn("Model score: 92.51%", out)
+        self.assertIn("Official result: INCONCLUSIVE", out)
+        self.assertIn("EXPERIMENTAL / NOT VALIDATED", out)
+        self.assertIn("STA: ON / CONNECTED", out)
+        self.assertIn("Local record: SAVED", out)
+        status["candidateLabel"] = "NORMAL"
+        self.assertIn("OIL (MODEL PREDICTION): NO", monitor.format_live_result(status, "sample", True))
+        for label in (None, "INTERFERENCE"):
+            status["candidateLabel"] = label
+            status["modelScore"] = None
+            out = monitor.format_live_result(status, "sample", False)
+            self.assertIn("OIL (MODEL PREDICTION): UNKNOWN", out)
+            self.assertIn("Local record: NOT SAVED", out)
