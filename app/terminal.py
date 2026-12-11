@@ -7,7 +7,7 @@ from app.runtime import SystemClock
 from config import DEFAULT_RECORD_COUNT
 from services.edge_model import load_model, LABELS
 
-MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\n"
+MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\nW = Clean water calibration (NORMAL)\n"
         "P = Prediction test\nA = Autonomous monitoring\n"
         "H = Hardware diagnostics\nF = Flush water path (60 seconds)\nS = Stop / pump OFF\nQ = Exit to REPL")
 
@@ -79,6 +79,32 @@ def calibration(cycle, read=input, output=print, save=append_record):
         return
     record_samples(cycle, meta, count, save, output)
 
+def clean_water_calibration(cycle, read=input, output=print, save=append_record):
+    """Collect explicitly verified NORMAL labels; never auto-train or relabel live data."""
+    output("Clean water calibration: use a genuinely clean cuvette, hose and pump.")
+    output("Use fresh known oil-free water, separate outlet waste, no recirculation.")
+    output("Do not label rinse water or unknown residual contamination as NORMAL.")
+    group = read("Independent clean-water preparation ID > ").strip()
+    water = read("Water type (DISTILLED/TAP/CLEAN_SEAWATER) > ").strip().upper()
+    if water not in ("DISTILLED", "TAP", "CLEAN_SEAWATER"):
+        raise ValueError("Choose DISTILLED, TAP or CLEAN_SEAWATER")
+    meta = metadata(group, "NORMAL", water, "", "Operator-confirmed oil-free reference")
+    raw = read("Number of full acquisitions [%d] > " % DEFAULT_RECORD_COUNT).strip()
+    count = validate_count(int(raw) if raw else DEFAULT_RECORD_COUNT)
+    output("Same 90-second production cycle; UV must be ON and enclosed.")
+    if read("Confirm clean water AND clean primed water path, safe enclosed UV (YES) > ").strip() != "YES":
+        output("Clean water calibration cancelled.")
+        return
+    def save_and_show(record):
+        save(record)
+        readings = " | ".join("%s: %s" % (key.upper(), record["uvOn"][key])
+                              for key in ("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"))
+        output("NORMAL training sample: " + readings)
+    record_samples(cycle, meta, count, save_and_show, output)
+    output("Clean-water records saved. Existing oil records retained.")
+    output("Export dataset and retrain on desktop; no automatic model change.")
+
+
 def prediction(cycle, read=input, output=print, loader=load_model):
     model = loader()
     if read("Confirm unseen sample, primed pump and enclosed UV (YES) > ").strip() != "YES":
@@ -112,7 +138,8 @@ def menu(cycle_factory, pump, autonomous, read=input, output=print):
                     output("Autonomous mode; Ctrl+C stops and returns to menu.")
                     autonomous()
                 continue
-            actions = {"B": baseline, "C": calibration, "P": prediction, "H": diagnostic}
+            actions = {"B": baseline, "C": calibration, "W": clean_water_calibration,
+                       "P": prediction, "H": diagnostic}
             if cmd not in actions:
                 output("Unknown command")
                 continue

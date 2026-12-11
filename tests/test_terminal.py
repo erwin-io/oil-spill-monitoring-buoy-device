@@ -1,7 +1,7 @@
 import unittest
 import tempfile
 from pathlib import Path
-from app.terminal import menu, baseline, calibration, diagnostic, prediction, flush
+from app.terminal import menu, baseline, calibration, diagnostic, prediction, flush, clean_water_calibration
 from app.dataset_recorder import metadata, record_samples, append_record
 from app.sampling import SamplingCycle
 from drivers.as7341 import CHANNELS
@@ -111,4 +111,34 @@ class TerminalTests(unittest.TestCase):
             menu(factory, self.pump, lambda: None,
                  self.reader("F", "YES", "Q"), lambda _: None)
         factory.assert_not_called()
+        self.assertFalse(self.state["pump"])
+
+    def test_clean_water_calibration_records_normal_with_raw_repeats(self):
+        rows, out = [], []
+        clean_water_calibration(self.cycle, self.reader("WATER-002", "DISTILLED", "", "YES"),
+                                out.append, rows.append)
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(row["label"] == "NORMAL" and row["waterType"] == "DISTILLED"
+                            and row["sampleGroup"] == "WATER-002" and len(row["rawUvOn"]) == 5
+                            for row in rows))
+        self.assertEqual([row["sampleNumber"] for row in rows], [1, 2, 3])
+        self.assertTrue(any("NORMAL training sample: F1: 20" in line for line in out))
+        self.assertFalse(self.state["pump"])
+
+    def test_clean_water_calibration_rejects_unconfirmed_water(self):
+        rows = []
+        clean_water_calibration(self.cycle, self.reader("WATER-002", "TAP", "3", "NO"),
+                                lambda _: None, rows.append)
+        self.assertEqual(rows, [])
+        self.assertFalse(self.state["pump"])
+        with self.assertRaises(ValueError):
+            clean_water_calibration(self.cycle, self.reader("WATER-002", "UNKNOWN"),
+                                    lambda _: None, rows.append)
+
+    def test_clean_water_menu_routes_to_calibration(self):
+        from unittest.mock import patch
+        with patch("app.terminal.clean_water_calibration") as collect:
+            menu(lambda: self.cycle, self.pump, lambda: None, self.reader("W", "Q"),
+                 lambda _: None)
+            collect.assert_called_once()
         self.assertFalse(self.state["pump"])
