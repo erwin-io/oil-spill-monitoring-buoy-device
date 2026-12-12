@@ -249,7 +249,7 @@ def publish_live_result(status, record, queue, output=print):
 
 
 class NetworkRuntime:
-    """One network worker per menu/standalone runtime, independent of sensing."""
+    """Fixed AP and uplink workers, independent of main-thread hardware operations."""
     def __init__(self, settings, clock, control=None):
         self.control = control
         self.settings = settings
@@ -257,6 +257,7 @@ class NetworkRuntime:
         self.queue = MeasurementQueue()
         self.stopped = False
         self.started = False
+        self.portal = None
         self.status = {"route": "UNKNOWN", "phase": "NOT_STARTED",
                        "ap": {"active": None}, "sta": {"active": None, "connected": None}}
 
@@ -269,14 +270,20 @@ class NetworkRuntime:
         self.started = True
         try:
             import _thread
-            from services.uplink import worker
-            args = (self.clock, self.queue, self.settings, lambda: self.stopped, self.update)
-            if self.control is not None:
-                args += (self.control,)
-            _thread.start_new_thread(worker, args)
+            from services.uplink import worker, portal_worker, PortalState
+            self.portal = PortalState()
+            _thread.start_new_thread(portal_worker, (self.clock, self.settings,
+                                                   lambda: self.stopped, self.control, self.portal))
         except Exception:
-            self.status["phase"] = "WORKER_START_FAILED"
-            print("Uplink unavailable; local monitoring continues")
+            self.status["phase"] = "AP_WORKER_START_FAILED"
+            print("AP worker unavailable; local monitoring continues")
+            return
+        try:
+            _thread.start_new_thread(worker, (self.clock, self.queue, self.settings,
+                                             lambda: self.stopped, self.update, self.portal))
+        except Exception:
+            self.status["phase"] = "UPLINK_WORKER_START_FAILED"
+            print("Uplink worker unavailable; AP and local monitoring continue")
 
     def stop(self):
         self.stopped = True

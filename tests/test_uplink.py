@@ -59,8 +59,8 @@ class UplinkTests(unittest.TestCase):
         self.assertIsNone(status["ap"]["active"])
         self.assertIsNone(status["sta"]["connected"])
 
-    def test_fallback_keeps_portal_available_and_recovers_sta(self):
-        from services.uplink import worker
+    def test_uplink_uses_sta_without_owning_portal(self):
+        from services.uplink import worker, PortalState
         from unittest.mock import Mock, patch
         class Clock:
             now = 0
@@ -68,58 +68,60 @@ class UplinkTests(unittest.TestCase):
             def ticks_diff(self, a, b): return a - b
             def sleep_ms(self, ms): self.now += ms
         clock = Clock()
-        wifi = Mock()
+        portal = PortalState()
+        wifi = portal.wifi = Mock()
         wifi.name = "BlueGuard-test"
-        active = {"ap": False, "sta": False}
-        state = {"connected": False, "attempts": 0, "submitted": False}
-        def activate(name, value=None):
-            if value is not None:
-                active[name] = value
-            return active[name]
-        wifi.ap.active.side_effect = lambda value=None: activate("ap", value)
-        wifi.sta.active.side_effect = lambda value=None: activate("sta", value)
+        wifi.ap.active.return_value = True
+        wifi.sta.active.return_value = True
+        wifi.sta.isconnected.return_value = True
         wifi.ap.ifconfig.return_value = ("192.168.4.1",)
         wifi.sta.ifconfig.return_value = ("192.168.1.20",)
-        wifi.sta.isconnected.side_effect = lambda: state["connected"]
-        wifi.sta.disconnect.side_effect = OSError(123)
-        def open_ap():
-            active["ap"] = True
-            wifi.server = object()
-        def close_ap():
-            active["ap"] = False
-            wifi.server = None
-        wifi.open.side_effect = open_ap
-        wifi.close.side_effect = close_ap
-        def poll():
-            if clock.now >= 125000 and not state["submitted"]:
-                state["submitted"] = True
-                return True
-            return False
-        wifi.poll.side_effect = poll
-        def connect(*args):
-            self.assertTrue(active["ap"])
-            state["attempts"] += 1
-            if state["attempts"] == 1:
-                raise OSError(123)
-            state["connected"] = True
-        wifi.sta.connect.side_effect = connect
+        queue = Queue()
+        queue.record = None
         snapshots = []
-        with patch("services.uplink.WifiSetup", return_value=wifi), \
-             patch("services.uplink.open_board_cellular", side_effect=OSError(5)) as lte, \
-             patch("services.uplink.load_wifi", side_effect=lambda: ("test", "secret123") if state["submitted"] else None), \
+        with patch("services.uplink.load_wifi", return_value=("test", "secret123")), \
+             patch("services.uplink.create_verified_transport") as tls, \
              patch("builtins.print"):
-            worker(clock, Queue(), {"apName": "test", "apPassword": "secret123", "apn": "internet",
-                                   "uploadEnabled": False},
-                   lambda: clock.now > 170000, snapshots.append)
-        self.assertEqual(lte.call_count, 1)
-        self.assertEqual(state["attempts"], 2)
-        self.assertTrue(any(s["phase"] == "STA_RETRY" and s["ap"]["active"] for s in snapshots))
-        self.assertTrue(any(s["route"] == "WIFI" and s["sta"]["connected"] and s["ap"]["active"]
-                            for s in snapshots))
-        self.assertTrue(all(s["ap"]["active"] and s["sta"]["active"]
-                            for s in snapshots if s["phase"] not in ("STARTING", "STOPPED")))
-        self.assertEqual(snapshots[-1]["phase"], "STOPPED")
+            worker(clock, queue, {"apName": "test", "apPassword": "secret123",
+                                  "apn": "internet", "uploadEnabled": True},
+                   lambda: clock.now >= 10000, snapshots.append, portal)
+        wifi.poll.assert_not_called()
+        wifi.open.assert_not_called()
+        wifi.close.assert_not_called()
+        wifi.sta.disconnect.assert_not_called()
+        tls.assert_not_called()
+        self.assertTrue(any(s["route"] == "WIFI" for s in snapshots))
 
+    def test_sta_revision_reconnects_and_tls_failure_backs_off(self):
+        from services.uplink import worker, PortalState
+        from unittest.mock import Mock, patch
+        portal = PortalState()
+        wifi = portal.wifi = Mock()
+        wifi.name = "BlueGuard-test"
+        wifi.ap.active.return_value = True
+        wifi.sta.active.return_value = True
+        wifi.sta.isconnected.return_value = True
+        wifi.ap.ifconfig.return_value = ("192.168.4.1",)
+        wifi.sta.ifconfig.return_value = ("192.168.1.20",)
+        class Clock:
+            now = 0
+            def ticks_ms(self): return self.now
+            def ticks_diff(self, a, b): return a - b
+            def sleep_ms(self, ms):
+                self.now += ms
+                if self.now >= 1000:
+                    portal.revision = 1
+        clock = Clock()
+        with patch("services.uplink.load_wifi", return_value=("test", "secret123")), \
+             patch("services.uplink.load_identity", return_value={"deviceId":"x","deviceKey":"y"}), \
+             patch("services.uplink.load_cloud_profile", return_value={}), \
+             patch("services.uplink.create_verified_transport", side_effect=OSError(5)) as tls, \
+             patch("builtins.print"):
+            worker(clock, Queue(), {"apn": "internet", "uploadEnabled": True},
+                   lambda: clock.now >= 12000, None, portal)
+        wifi.sta.connect.assert_called_once_with("test", "secret123")
+        self.assertEqual(tls.call_count, 2)
+        wifi.close.assert_not_called()
 
     def test_listener_bind_failure_keeps_protected_ap_active_and_retries(self):
         from services.wifi_setup import WifiSetup
@@ -181,8 +183,8 @@ class UplinkTests(unittest.TestCase):
         with self.assertRaises(OSError):
             wifi.poll()
 
-    def test_worker_recovers_listener_without_tearing_down_ap(self):
-        from services.uplink import worker
+    def test_portal_worker_recovers_listener_without_touching_cloud(self):
+        from services.uplink import portal_worker, PortalState
         from unittest.mock import Mock, patch
         class Clock:
             now = 0
@@ -192,19 +194,19 @@ class UplinkTests(unittest.TestCase):
         clock = Clock()
         wifi = Mock()
         wifi.name = "BlueGuard-test"
-        wifi.ap.active.return_value = True
-        wifi.sta.active.return_value = True
-        wifi.sta.isconnected.return_value = True
-        wifi.ap.ifconfig.return_value = ("192.168.4.1",)
-        wifi.sta.ifconfig.return_value = ("192.168.1.2",)
-        wifi.poll.side_effect = [OSError(9), False, False]
+        wifi.ap_configured = True
+        wifi.poll.side_effect = [OSError(9), True, False]
+        portal = PortalState()
         with patch("services.uplink.WifiSetup", return_value=wifi), \
-             patch("services.uplink.load_wifi", return_value=None), \
+             patch("services.uplink.open_board_cellular") as lte, \
+             patch("services.uplink.create_verified_transport") as tls, \
              patch("builtins.print"):
-            worker(clock, Queue(), {"apName": "BlueGuard-test", "apPassword": "secret123",
-                                    "apn": "internet", "uploadEnabled": False},
-                   lambda: clock.now >= 3000)
+            portal_worker(clock, {"apName": "BlueGuard-test", "apPassword": "secret123"},
+                          lambda: clock.now >= 290, None, portal)
+        self.assertIs(portal.wifi, wifi)
+        self.assertEqual(portal.revision, 1)
         wifi.close_listener.assert_called_once()
         self.assertEqual(wifi.open.call_count, 3)
-        # Only explicit worker shutdown may close the full AP.
         wifi.close.assert_called_once()
+        lte.assert_not_called()
+        tls.assert_not_called()

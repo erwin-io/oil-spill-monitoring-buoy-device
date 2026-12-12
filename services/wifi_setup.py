@@ -96,7 +96,7 @@ def password_field(label, name, attributes=""):
             '" aria-pressed="false" onclick="togglePassword(this)">Show</button></div>')
 
 
-PORTAL_SCRIPT = "<style>#notice{position:fixed;top:12px;left:12px;right:12px;max-width:620px;margin:auto;padding:14px;background:#e5f3e8;color:#173e25;border:1px solid #91b89b;border-radius:10px;z-index:5;box-shadow:0 3px 12px #0002;display:flex;align-items:center;gap:10px}#notice[hidden]{display:none}#notice.error{background:#fce8e6;color:#842323;border-color:#dba3a0}#notice button{width:auto;flex:none;background:transparent;color:inherit;margin:0;padding:5px}#notice-text{flex:1;overflow-wrap:anywhere}button:disabled{opacity:.55;cursor:wait}#operations pre{overflow-wrap:anywhere}</style>\n<script>\n(function(){\nvar submitting=false, refreshing=false, timer, generation=0, reconnect=false;\nfunction notify(message,ok,persistent){\n  var n=document.getElementById(\"notice\");\n  clearTimeout(timer);n.className=ok?\"\":\"error\";n.hidden=false;\n  document.getElementById(\"notice-text\").textContent=message;\n  if(!persistent)timer=setTimeout(function(){n.hidden=true;},ok?4500:7000);\n}\nasync function request(url,options){\n  var c=new AbortController(),t=setTimeout(function(){c.abort();},45000);\n  try{return await fetch(url,Object.assign({cache:\"no-store\",signal:c.signal},options));}\n  finally{clearTimeout(t);}\n}\nasync function refresh(){\n  if(submitting||refreshing||reconnect||document.hidden)return;\n  var old=document.getElementById(\"operations\");if(!old)return;\n  refreshing=true;var g=generation;\n  try{\n    var response=await request(\"/status\");\n    if(!response.ok)throw Error(\"Status unavailable\");\n    var doc=new DOMParser().parseFromString(await response.text(),\"text/html\");\n    var next=doc.getElementById(\"operations\");\n    if(next&&!submitting&&g===generation){\n      if(old.getAttribute(\"data-key\")!==next.getAttribute(\"data-key\"))old.replaceWith(next);\n      else{\n        var msg=old.querySelector(\"#status-message\"),src=next.querySelector(\"#status-message\");\n        if(msg&&src)msg.textContent=src.textContent;\n      }\n    }\n  }catch(e){/* Status polling never resubmits or erases the dashboard. */}\n  finally{refreshing=false;}\n}\ndocument.addEventListener(\"DOMContentLoaded\",function(){\n  document.getElementById(\"notice-close\").addEventListener(\"click\",function(){document.getElementById(\"notice\").hidden=true;clearTimeout(timer);});\n  document.addEventListener(\"click\",function(e){\n    if(e.target.id===\"refresh-status\"){e.preventDefault();if(reconnect){location.reload();return;}refresh();}\n  });\n  document.addEventListener(\"submit\",async function(e){\n    var form=e.target;if(form.tagName!==\"FORM\")return;\n    e.preventDefault();if(submitting||reconnect){notify(reconnect?\"Reconnect to BlueGuard and reload the page first.\":\"A request is already being sent.\",false,reconnect);return;}\n    submitting=true;generation++;\n    var btn=form.querySelector('button:not([type=\"button\"])');\n    var original=btn?btn.textContent:\"\";if(btn){btn.disabled=true;btn.textContent=\"Saving...\";}\n    try{\n      var response=await request(form.getAttribute(\"action\"),{method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\",\"Accept\":\"application/json\"},body:new URLSearchParams(new FormData(form)).toString()});\n      var result=await response.json();\n      if(!response.ok||!result.ok){notify(result.message||\"Request rejected.\",false,false);return;}\n      reconnect=!!result.reconnect;\n      notify(result.message,true,reconnect);\n      if(form.getAttribute(\"action\")===\"/control\")form.reset();\n      else form.querySelectorAll(\".password-row\").forEach(function(row){\n        var input=row.querySelector(\"input\"),button=row.querySelector(\"button\");\n        input.value=\"\";input.type=\"password\";button.textContent=\"Show\";button.setAttribute(\"aria-pressed\",\"false\");\n      });\n    }catch(e){notify(\"No confirmation received. Check the device status before retrying; the request may have succeeded.\",false,false);}\n    finally{if(btn){btn.disabled=false;btn.textContent=original;}submitting=false;if(!reconnect)refresh();}\n  });\n  if(document.getElementById(\"notice\").getAttribute(\"data-initial\")===\"yes\"){\n    var n=document.getElementById(\"notice\");notify(document.getElementById(\"notice-text\").textContent,n.className!==\"error\",n.getAttribute(\"data-reconnect\")===\"yes\");\n    reconnect=n.getAttribute(\"data-reconnect\")===\"yes\";\n  }\n  setInterval(refresh,5000);\n});\n})();\n</script>"
+PORTAL_SCRIPT = "<style>#notice{position:fixed;top:12px;left:12px;right:12px;max-width:620px;margin:auto;padding:14px;background:#e5f3e8;color:#173e25;border:1px solid #91b89b;border-radius:10px;z-index:5;box-shadow:0 3px 12px #0002;display:flex;align-items:center;gap:10px}#notice[hidden]{display:none}#notice.error{background:#fce8e6;color:#842323;border-color:#dba3a0}#notice button{width:auto;flex:none;background:transparent;color:inherit;margin:0;padding:5px}#notice-text{flex:1;overflow-wrap:anywhere}button:disabled{opacity:.55;cursor:wait}#operations pre{overflow-wrap:anywhere}</style>\n<script>\n(function(){\nvar submitting=false, refreshing=false, timer, generation=0, reconnect=false;\nfunction notify(message,ok,persistent){\n  var n=document.getElementById(\"notice\");\n  clearTimeout(timer);n.className=ok?\"\":\"error\";n.hidden=false;\n  document.getElementById(\"notice-text\").textContent=message;\n  if(!persistent)timer=setTimeout(function(){n.hidden=true;},ok?4500:7000);\n}\nasync function request(url,options){\n  var c=new AbortController(),t=setTimeout(function(){c.abort();},45000);\n  try{return await fetch(url,Object.assign({cache:\"no-store\",signal:c.signal},options));}\n  finally{clearTimeout(t);}\n}\nasync function refresh(){\n  if(submitting||refreshing||reconnect||document.hidden)return;\n  var old=document.getElementById(\"operations\");if(!old)return;\n  refreshing=true;var g=generation;\n  try{\n    var response=await request(\"/status\");\n    if(!response.ok)throw Error(\"Status unavailable\");\n    var doc=new DOMParser().parseFromString(await response.text(),\"text/html\");\n    var next=doc.getElementById(\"operations\");\n    if(next&&!submitting&&g===generation){\n      if(old.getAttribute(\"data-key\")!==next.getAttribute(\"data-key\"))old.replaceWith(next);\n      else{\n        var msg=old.querySelector(\"#status-message\"),src=next.querySelector(\"#status-message\");\n        if(msg&&src)msg.textContent=src.textContent;\n      }\n    }\n  }catch(e){/* Status polling never resubmits or erases the dashboard. */}\n  finally{refreshing=false;}\n}\ndocument.addEventListener(\"DOMContentLoaded\",function(){\n  document.getElementById(\"notice-close\").addEventListener(\"click\",function(){document.getElementById(\"notice\").hidden=true;clearTimeout(timer);});\n  document.addEventListener(\"click\",function(e){\n    if(e.target.id===\"refresh-status\"){e.preventDefault();if(reconnect){location.replace(\"/\");return;}refresh();}\n  });\n  document.addEventListener(\"submit\",async function(e){\n    var form=e.target;if(form.tagName!==\"FORM\")return;\n    e.preventDefault();if(submitting||reconnect){notify(reconnect?\"Reconnect to BlueGuard and reload the page first.\":\"A request is already being sent.\",false,reconnect);return;}\n    submitting=true;generation++;\n    var btn=form.querySelector('button:not([type=\"button\"])');\n    var original=btn?btn.textContent:\"\";if(btn){btn.disabled=true;btn.textContent=\"Saving...\";}\n    try{\n      var response=await request(form.getAttribute(\"action\"),{method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\",\"Accept\":\"application/json\"},body:new URLSearchParams(new FormData(form)).toString()});\n      var result=await response.json();\n      if(!response.ok||!result.ok){notify(result.message||\"Request rejected.\",false,false);return;}\n      reconnect=!!result.reconnect;\n      notify(result.message,true,reconnect);\n      if(form.getAttribute(\"action\")===\"/control\")form.reset();\n      else form.querySelectorAll(\".password-row\").forEach(function(row){\n        var input=row.querySelector(\"input\"),button=row.querySelector(\"button\");\n        input.value=\"\";input.type=\"password\";button.textContent=\"Show\";button.setAttribute(\"aria-pressed\",\"false\");\n      });\n    }catch(e){notify(\"No confirmation received. Check the device status before retrying; the request may have succeeded.\",false,false);}\n    finally{if(btn){btn.disabled=false;btn.textContent=original;}submitting=false;if(!reconnect)refresh();}\n  });\n  if(document.getElementById(\"notice\").getAttribute(\"data-initial\")===\"yes\"){\n    var n=document.getElementById(\"notice\");notify(document.getElementById(\"notice-text\").textContent,n.className!==\"error\",n.getAttribute(\"data-reconnect\")===\"yes\");\n    reconnect=n.getAttribute(\"data-reconnect\")===\"yes\";\n  }\n  if(location.search)history.replaceState(null,\"\",\"/\");\n  setInterval(refresh,5000);\n});\n})();\n</script>"
 
 def notice_markup(notice=None):
     if notice is None:
@@ -159,6 +159,7 @@ class WifiSetup:
         self.sta = network.WLAN(network.STA_IF)
         self.name, self.password = name, load_ap_password(password)
         self.pending_password = None
+        self.redirect_notice = None
         self.server = None
         self.server_ip = None
         self.ap_configured = False
@@ -197,8 +198,8 @@ class WifiSetup:
             except (AttributeError, OSError):
                 pass
             server.bind((ip, 80))
-            server.listen(1)
-            server.settimeout(0.1)
+            server.listen(4)
+            server.settimeout(0.05)
             self.server = server
             self.server_ip = ip
         except Exception:
@@ -268,9 +269,15 @@ class WifiSetup:
             if len(request) != 3:
                 raise ValueError("Invalid request")
             method, path = request[:2]
-            if method == b"GET" and path == b"/":
+            if method == b"GET" and (path == b"/" or path.startswith(b"/?")):
+                notice = None
+                saved_notice = getattr(self, "redirect_notice", None)
+                if saved_notice is not None and path == saved_notice[0]:
+                    notice = saved_notice[1]
+                    self.redirect_notice = None
                 self.respond(client, 200, "text/html", page(self.control, self.token,
-                                                           self.password == DEFAULT_AP_PASSWORD))
+                                                           self.password == DEFAULT_AP_PASSWORD,
+                                                           notice))
                 return False
             if method == b"GET" and path == b"/status":
                 self.respond(client, 200, "text/html", operation_panel(self.control, self.token).encode())
@@ -361,7 +368,17 @@ class WifiSetup:
         header = ("HTTP/1.1 %d %s\r\nContent-Type: %s; charset=utf-8\r\n"
                   "Cache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n"
                   "Content-Length: %d\r\n\r\n" % (status, reason, content_type, len(body)))
-        client.write(header.encode() + body)
+        data = header.encode() + body
+        written = client.write(data)
+        # MicroPython blocking socket.write normally writes all; handle short writes.
+        if isinstance(written, int):
+            while written < len(data):
+                if written <= 0:
+                    raise OSError("HTTP write failed")
+                n = client.write(data[written:])
+                if not isinstance(n, int) or n <= 0:
+                    raise OSError("HTTP write failed")
+                written += n
 
     def result(self, client, wants_json, status, message, reconnect=False):
         ok = 200 <= status < 300
@@ -369,7 +386,9 @@ class WifiSetup:
             body = json.dumps({"ok": ok, "message": message, "reconnect": reconnect}).encode()
             self.respond(client, status, "application/json", body)
         else:
-            # Graceful fallback for browsers with JavaScript disabled or old cached pages.
-            body = page(self.control, self.token, self.password == DEFAULT_AP_PASSWORD,
-                        (ok, message, reconnect))
-            self.respond(client, status, "text/html", body)
+            # POST/Redirect/GET: old cached pages and browsers without JS never
+            # leave a POST document in browser history. One bounded flash notice.
+            url = b"/?notice=" + "".join("%02x" % b for b in os.urandom(8)).encode()
+            self.redirect_notice = (url, (ok, message, reconnect))
+            client.write(b"HTTP/1.1 303 See Other\r\nLocation: " + url +
+                         b"\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")

@@ -153,16 +153,23 @@ class APPasswordTests(unittest.TestCase):
         save.assert_called_once_with("private-1234")
         wifi.apply_password.assert_called_once()
 
-    def test_native_form_fallback_returns_dashboard_with_notice(self):
+    def test_native_form_fallback_redirects_to_get_dashboard_with_notice(self):
         wifi, client = self.request("/ap-password",
             "token=test-token&current=12345678&new=12345678&repeat=12345678")
         client.recv.return_value = client.recv.return_value.replace(b"Accept: application/json\r\n", b"")
+        wifi.poll()
+        response = client.write.call_args.args[0]
+        self.assertIn(b"303 See Other", response)
+        location = response.split(b"Location: ", 1)[1].split(b"\r\n", 1)[0]
+        self.assertTrue(location.startswith(b"/?notice="))
+        client.recv.return_value = b"GET " + location + b" HTTP/1.1\r\n\r\n"
         wifi.poll()
         response = client.write.call_args.args[0]
         self.assertIn(b"text/html", response)
         self.assertIn(b"BlueGuard Buoy", response)
         self.assertIn(b"No reconnect needed", response)
         self.assertIn(b'id="notice"', response)
+        self.assertIsNone(wifi.redirect_notice)
 
     def test_status_fragment_no_full_page_and_script_intercepts_all_forms(self):
         wifi, client = self.request("/control", "ignored")

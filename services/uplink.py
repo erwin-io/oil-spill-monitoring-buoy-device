@@ -1,6 +1,4 @@
-"""Always-on protected AP and STA, with LTE fallback.
-Runs separately from sampling. Never controls relays.
-"""
+"""Independent AP server and cloud uplink workers; main thread owns hardware."""
 import json
 from drivers.a7670c_ppp import open_board_cellular
 from services.device_identity import load_identity
@@ -13,6 +11,10 @@ def upload_one(queue, identity, transport):
     pending = queue.peek()
     if pending is None:
         return None
+    return send_pending(queue, pending, identity, transport).get("status")
+
+
+def send_pending(queue, pending, identity, transport):
     path, record = pending
     response = transport.request("POST", PATH, {
         "X-Device-ID": identity["deviceId"], "X-Device-Key": identity["deviceKey"]
@@ -20,7 +22,7 @@ def upload_one(queue, identity, transport):
     status = response.get("status")
     if status in (200, 201):
         queue.acknowledge(path)
-    return status
+    return response
 
 def network_status(wifi, route=None, phase="IDLE"):
     """Actual interface state, not internet or cloud reachability."""
@@ -51,7 +53,58 @@ def error_details(stage, exc):
     print("Network error:", stage, type(exc).__name__, "errno:", errno)
 
 
-def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, control=None):
+class PortalState:
+    """Single producer publishes references/counters; cloud never handles HTTP."""
+    def __init__(self):
+        self.wifi = None
+        self.revision = 0
+
+
+def portal_worker(clock, settings, should_stop, control, portal):
+    wifi = None
+    requests = 0
+    last_report = clock.ticks_ms()
+    worst_ms = 0
+    try:
+        while not should_stop():
+            try:
+                if wifi is None:
+                    wifi = WifiSetup(settings["apName"], settings["apPassword"])
+                    wifi.control = control
+                # The AP is configured before the cloud thread can use STA.
+                wifi.open()
+                portal.wifi = wifi
+                started = clock.ticks_ms()
+                if wifi.poll():
+                    portal.revision += 1
+                duration = clock.ticks_diff(clock.ticks_ms(), started)
+                worst_ms = max(worst_ms, duration)
+                requests += 1
+                if clock.ticks_diff(clock.ticks_ms(), last_report) >= 60000:
+                    print("AP service: polls=%d max_poll_ms=%d" % (requests, worst_ms))
+                    requests, worst_ms, last_report = 0, 0, clock.ticks_ms()
+                clock.sleep_ms(20)
+            except Exception as exc:
+                error_details("AP_PORTAL", exc)
+                if wifi is not None:
+                    try:
+                        wifi.close_listener()
+                    except Exception:
+                        pass
+                    # STA may operate even if the HTTP listener is temporarily broken.
+                    if wifi.ap_configured:
+                        portal.wifi = wifi
+                clock.sleep_ms(250)
+    finally:
+        if wifi is not None:
+            try:
+                wifi.close()
+            except Exception as exc:
+                error_details("AP_CLOSE", exc)
+
+
+def worker(clock, queue, settings, should_stop, on_status, portal):
+    """STA/LTE, NTP and TLS only. No AP server work or AP teardown here."""
     wifi = None
     last_status = None
     def report(route=None, phase="IDLE"):
@@ -62,17 +115,20 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, co
             if on_status is not None:
                 on_status(status)
             print("Network status:", json.dumps(status))
-    try:
-        wifi = WifiSetup(settings["apName"], settings["apPassword"])
-        wifi.control = control
-    except Exception as exc:
-        report(phase="WIFI_INIT_FAILED")
-        print("Uplink unavailable:", type(exc).__name__)
+
+    while portal.wifi is None and not should_stop():
+        clock.sleep_ms(100)
+    if should_stop():
         return
+    wifi = portal.wifi
     report(phase="STARTING")
     cellular = None
     route = None
     last_sta = last_upload = None
+    seen_revision = -1
+    saved = None
+    upload_delay = 5000
+    retry_delay = 5000
     lte_attempted = False
     offline_since = clock.ticks_ms()
     synced = False
@@ -91,28 +147,18 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, co
 
     try:
         while not should_stop():
-            stage = "WIFI_SETUP"
+            stage = "STA_LINK_CHECK"
             try:
-                # Both interfaces stay active irrespective of menu or link route.
-                # The HTTP listener is bound only to the password-protected AP IP.
-                changed = False
-                try:
-                    wifi.open()
-                    changed = wifi.poll()
-                except Exception as exc:
-                    error_details("AP_PORTAL", exc)
-                    # Preserve the protected AP; retry only the HTTP listener.
-                    try:
-                        wifi.close_listener()
-                    except Exception:
-                        pass
                 if not wifi.sta.active():
                     wifi.sta.active(True)
-                stage = "STA_LINK_CHECK"
-                saved = load_wifi()
+                revision = portal.revision
+                changed = revision != seen_revision
+                if changed:
+                    saved = load_wifi()
+                    seen_revision = revision
                 if changed or (not wifi.sta.isconnected() and due(last_sta, 30000)):
                     last_sta = clock.ticks_ms()
-                    if saved:
+                    if saved and (not wifi.sta.isconnected() or revision != 0 and changed):
                         stage = "STA_CONNECT"
                         try:
                             try:
@@ -125,7 +171,6 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, co
                             report(route if route == "LTE" else None, "STA_RETRY")
                 previous = route
                 if wifi.sta.isconnected():
-                    # Prefer the connected STA; avoid competing default routes.
                     release_cellular()
                     route = "WIFI"
                     lte_attempted = False
@@ -140,8 +185,6 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, co
                     if previous == "WIFI":
                         offline_since = clock.ticks_ms()
                     route = None
-                    # Saved Wi-Fi gets a connection window. With no saved
-                    # credentials, attempt LTE immediately. Never disable AP/STA.
                     if not lte_attempted and (not saved or due(offline_since, 30000)):
                         lte_attempted = True
                         report(phase="LTE_CONNECTING")
@@ -155,6 +198,8 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, co
                             release_cellular()
                 if previous != route:
                     synced = False
+                    last_upload = None
+                    retry_delay = upload_delay = 5000
                 if route:
                     report(route, "LINK_UP")
                     if not synced:
@@ -165,15 +210,33 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, co
                             pass
                         synced = True
                         print("Uplink route:", route)
-                    if settings.get("uploadEnabled") is True and due(last_upload, 5000):
-                        last_upload = clock.ticks_ms()
+                    if settings.get("uploadEnabled") is True and due(last_upload, upload_delay):
                         try:
-                            status = upload_one(queue, load_identity(),
-                                                create_verified_transport(load_cloud_profile()))
-                            if status not in (None, 200, 201):
-                                print("Upload retained; HTTP status:", status)
+                            pending = queue.peek()
+                            if pending is None:
+                                upload_delay = 5000
+                            else:
+                                # Only allocate TLS/CA/credentials when a queued record exists.
+                                response = send_pending(queue, pending, load_identity(),
+                                                        create_verified_transport(load_cloud_profile()))
+                                status = response.get("status")
+                                if status in (200, 201):
+                                    retry_delay = 5000
+                                    upload_delay = 1000
+                                else:
+                                    print("Upload retained; HTTP status:", status)
+                                    upload_delay = retry_delay
+                                    retry_delay = min(60000, retry_delay * 2)
+                                    if status == 429:
+                                        retry_after = response.get("retryAfter")
+                                        if type(retry_after) is int and 1 <= retry_after <= 300:
+                                            upload_delay = max(upload_delay, retry_after * 1000)
                         except Exception as exc:
                             error_details("UPLOAD", exc)
+                            upload_delay = retry_delay
+                            retry_delay = min(60000, retry_delay * 2)
+                        finally:
+                            last_upload = clock.ticks_ms()
                 else:
                     report(phase="STA_CONNECTING" if saved else "WIFI_SETUP")
             except Exception as exc:
@@ -181,14 +244,10 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, co
                 release_cellular()
                 route, synced = None, False
                 report(phase="RETRY")
-                clock.sleep_ms(5000)
-            clock.sleep_ms(1000)
+                clock.sleep_ms(1000)
+            clock.sleep_ms(250)
     finally:
         release_cellular()
-        try:
-            wifi.close()
-        except Exception as exc:
-            error_details("AP_CLOSE", exc)
         try:
             wifi.sta.active(False)
         except Exception as exc:

@@ -152,8 +152,11 @@ class FirstBootTests(unittest.TestCase):
             runtime = monitor.NetworkRuntime(settings, clock)
             runtime.start()
             runtime.start()
-            start.assert_called_once()
-            args = start.call_args.args[1]
+            self.assertEqual(start.call_count, 2)
+            portal_args = start.call_args_list[0].args[1]
+            args = start.call_args_list[1].args[1]
+            self.assertIs(portal_args[4], args[5])
+            self.assertFalse(portal_args[2]())
             self.assertIs(args[1], runtime.queue)
             self.assertFalse(args[3]())
             args[4]({"route": "WIFI"})
@@ -161,7 +164,8 @@ class FirstBootTests(unittest.TestCase):
             runtime.stop()
             self.assertTrue(args[3]())
             runtime.start()
-            start.assert_called_once()
+            self.assertEqual(start.call_count, 2)
+            self.assertTrue(portal_args[2]())
             queue.assert_called_once()
 
     def test_menu_autonomous_reuses_network_worker(self):
