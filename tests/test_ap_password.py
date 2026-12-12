@@ -62,13 +62,15 @@ class APPasswordTests(unittest.TestCase):
         wifi.password, wifi.pending_password = password, None
         wifi.token = "test-token"
         wifi.control = Mock()
+        wifi.control.snapshot.return_value = {"mode": "AUTO", "busy": False, "pending": False,
+                                               "message": "Ready", "fault": False}
         wifi.server = Mock()
         wifi.apply_password = Mock()
         client = Mock()
         wifi.server.accept.return_value = (client, ("192.168.4.2", 1234))
         data = body.encode()
-        client.recv.return_value = (("POST " + path + " HTTP/1.1\\r\\nContent-Length: " +
-                                     str(len(data)) + "\\r\\n\\r\\n").encode() + data)
+        client.recv.return_value = (("POST " + path + " HTTP/1.1\r\nAccept: application/json\r\nContent-Length: " +
+                                     str(len(data)) + "\r\n\r\n").encode() + data)
         return wifi, client
 
     def test_same_password_no_write_or_restart(self):
@@ -110,3 +112,65 @@ class APPasswordTests(unittest.TestCase):
         self.assertNotEqual(wifi.token, "old-token")
         wifi.close.assert_called_once()
         wifi.open.assert_called_once()
+
+
+    def test_async_results_and_errors_keep_truthful_status(self):
+        wifi, client = self.request("/ap-password",
+            "token=test-token&current=bad&new=12345678&repeat=12345678")
+        with patch("services.wifi_setup.save_ap_password") as save:
+            wifi.poll()
+        save.assert_not_called()
+        response = client.write.call_args.args[0]
+        self.assertIn(b"400 Bad Request", response)
+        self.assertIn(b"application/json", response)
+        self.assertIn(b"Current AP password is incorrect", response)
+        wifi, client = self.request("/control", "token=test-token&action=maintenance&confirm=YES")
+        wifi.poll()
+        self.assertIn(b"202 Accepted", client.write.call_args.args[0])
+        wifi, client = self.request("/control", "token=test-token&action=flush&confirm=YES")
+        wifi.control.request.side_effect = ValueError("Maintenance must be idle")
+        wifi.poll()
+        self.assertIn(b"400 Bad Request", client.write.call_args.args[0])
+        self.assertIn(b"Maintenance must be idle", client.write.call_args.args[0])
+        wifi, client = self.request("/ap-password",
+            "token=test-token&current=12345678&new=private-1234&repeat=private-1234")
+        with patch("services.wifi_setup.save_ap_password", side_effect=OSError(28)):
+            wifi.poll()
+        self.assertIn(b"500 Server Error", client.write.call_args.args[0])
+        wifi.apply_password.assert_not_called()
+
+    def test_password_change_acknowledged_before_reconnect(self):
+        wifi, client = self.request("/ap-password",
+            "token=test-token&current=12345678&new=private-1234&repeat=private-1234")
+        def apply():
+            self.assertIn(b"Reconnect to BlueGuard", client.write.call_args.args[0])
+            client.close.assert_called_once()
+        wifi.apply_password.side_effect = apply
+        with patch("services.wifi_setup.save_ap_password") as save, patch("time.sleep"):
+            wifi.poll()
+        save.assert_called_once_with("private-1234")
+        wifi.apply_password.assert_called_once()
+
+    def test_native_form_fallback_returns_dashboard_with_notice(self):
+        wifi, client = self.request("/ap-password",
+            "token=test-token&current=12345678&new=12345678&repeat=12345678")
+        client.recv.return_value = client.recv.return_value.replace(b"Accept: application/json\r\n", b"")
+        wifi.poll()
+        response = client.write.call_args.args[0]
+        self.assertIn(b"text/html", response)
+        self.assertIn(b"BlueGuard Buoy", response)
+        self.assertIn(b"No reconnect needed", response)
+        self.assertIn(b'id="notice"', response)
+
+    def test_status_fragment_no_full_page_and_script_intercepts_all_forms(self):
+        wifi, client = self.request("/control", "ignored")
+        client.recv.return_value = b"GET /status HTTP/1.1\r\n\r\n"
+        wifi.poll()
+        response = client.write.call_args.args[0]
+        self.assertIn(b'id="operations"', response)
+        self.assertNotIn(b"<!doctype", response)
+        html = page(wifi.control, "test-token").decode()
+        self.assertIn('document.addEventListener("submit"', html)
+        self.assertIn("e.preventDefault()", html)
+        self.assertIn("new URLSearchParams(new FormData(form))", html)
+        self.assertIn("setInterval(refresh,5000)", html)

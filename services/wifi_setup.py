@@ -96,9 +96,22 @@ def password_field(label, name, attributes=""):
             '" aria-pressed="false" onclick="togglePassword(this)">Show</button></div>')
 
 
-def page(control, token, default_password=False):
+PORTAL_SCRIPT = "<style>#notice{position:fixed;top:12px;left:12px;right:12px;max-width:620px;margin:auto;padding:14px;background:#e5f3e8;color:#173e25;border:1px solid #91b89b;border-radius:10px;z-index:5;box-shadow:0 3px 12px #0002;display:flex;align-items:center;gap:10px}#notice[hidden]{display:none}#notice.error{background:#fce8e6;color:#842323;border-color:#dba3a0}#notice button{width:auto;flex:none;background:transparent;color:inherit;margin:0;padding:5px}#notice-text{flex:1;overflow-wrap:anywhere}button:disabled{opacity:.55;cursor:wait}#operations pre{overflow-wrap:anywhere}</style>\n<script>\n(function(){\nvar submitting=false, refreshing=false, timer, generation=0, reconnect=false;\nfunction notify(message,ok,persistent){\n  var n=document.getElementById(\"notice\");\n  clearTimeout(timer);n.className=ok?\"\":\"error\";n.hidden=false;\n  document.getElementById(\"notice-text\").textContent=message;\n  if(!persistent)timer=setTimeout(function(){n.hidden=true;},ok?4500:7000);\n}\nasync function request(url,options){\n  var c=new AbortController(),t=setTimeout(function(){c.abort();},45000);\n  try{return await fetch(url,Object.assign({cache:\"no-store\",signal:c.signal},options));}\n  finally{clearTimeout(t);}\n}\nasync function refresh(){\n  if(submitting||refreshing||reconnect||document.hidden)return;\n  var old=document.getElementById(\"operations\");if(!old)return;\n  refreshing=true;var g=generation;\n  try{\n    var response=await request(\"/status\");\n    if(!response.ok)throw Error(\"Status unavailable\");\n    var doc=new DOMParser().parseFromString(await response.text(),\"text/html\");\n    var next=doc.getElementById(\"operations\");\n    if(next&&!submitting&&g===generation){\n      if(old.getAttribute(\"data-key\")!==next.getAttribute(\"data-key\"))old.replaceWith(next);\n      else{\n        var msg=old.querySelector(\"#status-message\"),src=next.querySelector(\"#status-message\");\n        if(msg&&src)msg.textContent=src.textContent;\n      }\n    }\n  }catch(e){/* Status polling never resubmits or erases the dashboard. */}\n  finally{refreshing=false;}\n}\ndocument.addEventListener(\"DOMContentLoaded\",function(){\n  document.getElementById(\"notice-close\").addEventListener(\"click\",function(){document.getElementById(\"notice\").hidden=true;clearTimeout(timer);});\n  document.addEventListener(\"click\",function(e){\n    if(e.target.id===\"refresh-status\"){e.preventDefault();if(reconnect){location.reload();return;}refresh();}\n  });\n  document.addEventListener(\"submit\",async function(e){\n    var form=e.target;if(form.tagName!==\"FORM\")return;\n    e.preventDefault();if(submitting||reconnect){notify(reconnect?\"Reconnect to BlueGuard and reload the page first.\":\"A request is already being sent.\",false,reconnect);return;}\n    submitting=true;generation++;\n    var btn=form.querySelector('button:not([type=\"button\"])');\n    var original=btn?btn.textContent:\"\";if(btn){btn.disabled=true;btn.textContent=\"Saving...\";}\n    try{\n      var response=await request(form.getAttribute(\"action\"),{method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\",\"Accept\":\"application/json\"},body:new URLSearchParams(new FormData(form)).toString()});\n      var result=await response.json();\n      if(!response.ok||!result.ok){notify(result.message||\"Request rejected.\",false,false);return;}\n      reconnect=!!result.reconnect;\n      notify(result.message,true,reconnect);\n      if(form.getAttribute(\"action\")===\"/control\")form.reset();\n      else form.querySelectorAll(\".password-row\").forEach(function(row){\n        var input=row.querySelector(\"input\"),button=row.querySelector(\"button\");\n        input.value=\"\";input.type=\"password\";button.textContent=\"Show\";button.setAttribute(\"aria-pressed\",\"false\");\n      });\n    }catch(e){notify(\"No confirmation received. Check the device status before retrying; the request may have succeeded.\",false,false);}\n    finally{if(btn){btn.disabled=false;btn.textContent=original;}submitting=false;if(!reconnect)refresh();}\n  });\n  if(document.getElementById(\"notice\").getAttribute(\"data-initial\")===\"yes\"){\n    var n=document.getElementById(\"notice\");notify(document.getElementById(\"notice-text\").textContent,n.className!==\"error\",n.getAttribute(\"data-reconnect\")===\"yes\");\n    reconnect=n.getAttribute(\"data-reconnect\")===\"yes\";\n  }\n  setInterval(refresh,5000);\n});\n})();\n</script>"
+
+def notice_markup(notice=None):
+    if notice is None:
+        return '<div id="notice" hidden role="status"><span id="notice-text"></span><button id="notice-close" type="button" aria-label="Dismiss">Close</button></div>'
+    ok, message, reconnect = notice
+    return ('<div id="notice" class="' + ("" if ok else "error") +
+            '" data-initial="yes" data-reconnect="' + ("yes" if reconnect else "no") +
+            '" role="status"><span id="notice-text">' + escape(message) +
+            '</span><button id="notice-close" type="button" aria-label="Dismiss">Close</button></div>')
+
+
+def page(control, token, default_password=False, notice=None):
     hidden = '<input type="hidden" name="token" value="' + token + '">'
     html = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>BlueGuard</title><style>body{font:16px sans-serif;max-width:620px;margin:24px auto;padding:12px;color:#123345}section{border:1px solid #bacbd2;border-radius:10px;padding:14px;margin:12px 0}input,select,button{box-sizing:border-box;width:100%;padding:10px;margin:5px 0}button{background:#075b78;color:white;border:0;border-radius:6px}small{display:block}pre{white-space:pre-wrap}.password-row{display:flex;align-items:center;gap:8px}.password-row input{flex:1;min-width:0}.password-row button{width:auto;flex:none;min-width:64px;background:#e5edf0;color:#123345;border:1px solid #bacbd2}button{cursor:pointer}a{color:#075b78}</style><script>function togglePassword(b){var f=document.getElementById(b.getAttribute("aria-controls"));var show=f.type==="password";f.type=show?"text":"password";b.textContent=show?"Hide":"Show";b.setAttribute("aria-pressed",show?"true":"false");}</script><h1>BlueGuard Buoy</h1><p>Device configuration</p><nav><a href="#wifi">Wi-Fi (STA)</a> | <a href="#ap">AP password</a></nav>'
+    html += PORTAL_SCRIPT + notice_markup(notice)
     wifi_section = ('<section id="wifi"><h2>Wi-Fi (STA)</h2><form method="post" action="/">' + hidden +
                     '<label>Wi-Fi name<input name="ssid" required maxlength="32"></label>' +
                     password_field("Wi-Fi password", "password", 'maxlength="63" autocomplete="off"') +
@@ -112,10 +125,16 @@ def page(control, token, default_password=False):
                   '<button>Save AP password</button></form></section>')
     if default_password:
         html += '<p><small>Factory AP password in use. Anyone nearby who knows it can access device controls. Change it when convenient.</small></p>'
+    return (html + operation_panel(control, token) + wifi_section + ap_section).encode()
+
+
+def operation_panel(control, token):
+    hidden = '<input type="hidden" name="token" value="' + token + '">'
     if control is None:
-        return (html + '<p>Serial maintenance session: use Thonny for operations.</p>' + wifi_section + ap_section).encode()
+        return '<div id="operations" data-key="serial"><p>Serial maintenance session: use Thonny for operations.</p></div>'
     state = control.snapshot()
-    html += '<section><h2>Mode: ' + escape(state["mode"]) + '</h2><p>' + ('Busy / queued' if state["busy"] or state["pending"] else 'Idle') + '</p><pre>' + escape(state["message"]) + '</pre><a href="/">Refresh status</a><small>Refresh to see current progress. Do not resubmit while busy.</small></section>'
+    key = "%s-%s-%s-%s" % (state["mode"], state["busy"], state["pending"], state["fault"])
+    html = '<div id="operations" data-key="' + escape(key) + '"><section><h2>Mode: ' + escape(state["mode"]) + '</h2><p>' + ('Busy / queued' if state["busy"] or state["pending"] else 'Idle') + '</p><pre id="status-message">' + escape(state["message"]) + '</pre><a id="refresh-status" href="/">Refresh status</a><small>Status refreshes automatically. Do not resubmit while busy.</small></section>'
     def form(action, title, warning, inputs=""):
         return '<section><h3>' + title + '</h3><p>' + warning + '</p><form method="post" action="/control">' + hidden + '<input type="hidden" name="action" value="' + action + '">' + inputs + '<label>Type YES after checking safety<input name="confirm" required maxlength="3"></label><button>' + title + '</button></form></section>'
     if state["mode"] == "AUTO":
@@ -130,7 +149,7 @@ def page(control, token, default_password=False):
             html += form("oil", "Oil training records", "Only use verified fuel-compatible, ignition-safe sampling equipment, primed pump and enclosed UV.", base + water + '<label>Oil type<input name="oil" required maxlength="96"></label><label>Actual preparation / concentration<input name="note" maxlength="96"></label>')
             html += form("empty", "Empty chamber calibration", "Physically disconnect pump with power OFF first. Clean empty chamber, enclosed UV.", base + '<label>Condition<select name="condition"><option>DRY</option><option>DAMP</option></select></label>')
             html += form("flush", "Flush (60 seconds)", "Disconnect UV with power OFF before flush; use rated primed pump, fresh water, separate waste, no fuel hazard.")
-    return (html + wifi_section + ap_section).encode()
+    return html + '</div>'
 
 
 class WifiSetup:
@@ -230,6 +249,7 @@ class WifiSetup:
                 return False
             raise
         changed = False
+        wants_json = False
         try:
             client.settimeout(1)
             data = b""
@@ -239,73 +259,117 @@ class WifiSetup:
                     return False
                 data += part
             header, body = data.split(b"\r\n\r\n", 1)
+            if len(header) > 2048:
+                raise ValueError("Request header too large")
             lines = header.split(b"\r\n")
-            if lines[0].startswith(b"GET / "):
-                reply = page(self.control, self.token, self.password == DEFAULT_AP_PASSWORD)
-            elif (lines[0].startswith(b"POST / ") or lines[0].startswith(b"POST /control ")
-                  or lines[0].startswith(b"POST /ap-password ")):
-                lengths = [int(l.split(b":", 1)[1]) for l in lines[1:]
-                           if l.lower().startswith(b"content-length:")]
-                if len(lengths) != 1 or not 0 < lengths[0] <= 1024:
-                    raise ValueError("Invalid form size")
-                while len(body) < lengths[0]:
-                    part = client.recv(256)
-                    if not part:
-                        raise ValueError("Short form")
-                    body += part
-                fields = dict(p.split(b"=", 1) for p in body[:lengths[0]].split(b"&"))
-                fields = {decode(k): decode(v) for k, v in fields.items()}
-                if fields.get("token") != self.token:
-                    raise ValueError("Invalid request token")
-                if lines[0].startswith(b"POST /ap-password "):
-                    try:
-                        password = validate_ap_change(fields, self.password)
-                        if password == self.password:
-                            reply = b"AP password unchanged. No reconnect needed. <a href='/'>Return to configuration</a>"
-                        else:
-                            save_ap_password(password)
-                            self.pending_password = password
-                            reply = b"AP password saved. Reconnect to BlueGuard with the new password."
-                    except ValueError as exc:
-                        reply = ("Rejected: " + escape(exc) + " <a href='/'>Return</a>").encode()
-                    except OSError:
-                        reply = b"Password save failed. Check device storage. <a href='/'>Return</a>"
-                    client.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\nContent-Length: " +
-                                 str(len(reply)).encode() + b"\r\n\r\n" + reply)
-                    return False
-                if lines[0].startswith(b"POST /control "):
-                    if self.control is None:
-                        raise ValueError("Serial maintenance is exclusive")
-                    try:
-                        self.control.request(fields)
-                        reply = b"Request queued. <a href='/'>Return to status</a>"
-                    except (ValueError, TypeError) as exc:
-                        reply = ("Rejected: " + escape(exc) + " <a href='/'>Return</a>").encode()
-                    client.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n" + reply)
-                    return False
-                ssid, password = fields["ssid"], fields["password"]
+            wants_json = any(l.lower().startswith(b"accept:") and b"application/json" in l.lower()
+                             for l in lines[1:])
+            request = lines[0].split(b" ")
+            if len(request) != 3:
+                raise ValueError("Invalid request")
+            method, path = request[:2]
+            if method == b"GET" and path == b"/":
+                self.respond(client, 200, "text/html", page(self.control, self.token,
+                                                           self.password == DEFAULT_AP_PASSWORD))
+                return False
+            if method == b"GET" and path == b"/status":
+                self.respond(client, 200, "text/html", operation_panel(self.control, self.token).encode())
+                return False
+            if method != b"POST" or path not in (b"/", b"/control", b"/ap-password"):
+                self.result(client, wants_json, 404, "Unknown configuration request")
+                return False
+            lengths = [int(l.split(b":", 1)[1]) for l in lines[1:]
+                       if l.lower().startswith(b"content-length:")]
+            if len(lengths) != 1 or not 0 < lengths[0] <= 2048:
+                raise ValueError("Invalid form size")
+            while len(body) < lengths[0]:
+                part = client.recv(min(256, lengths[0] - len(body)))
+                if not part:
+                    raise ValueError("Incomplete form")
+                body += part
+            fields = {}
+            for pair in body[:lengths[0]].split(b"&"):
+                key, value = pair.split(b"=", 1)
+                key = decode(key)
+                if key in fields:
+                    raise ValueError("Duplicate form field")
+                fields[key] = decode(value)
+            if fields.get("token") != self.token:
+                self.result(client, wants_json, 403, "Session expired. Reload the configuration page.")
+                return False
+            if path == b"/ap-password":
+                password = validate_ap_change(fields, self.password)
+                if password == self.password:
+                    message = "AP password unchanged. No reconnect needed."
+                    reconnect = False
+                else:
+                    save_ap_password(password)
+                    self.pending_password = password
+                    message = "AP password saved. Reconnect to BlueGuard using the new password, then reload."
+                    reconnect = True
+                self.result(client, wants_json, 200, message, reconnect)
+            elif path == b"/control":
+                if self.control is None:
+                    raise ValueError("Serial maintenance is exclusive")
+                self.control.request(fields)
+                self.result(client, wants_json, 202, "Request accepted. Check operation status for completion.")
+            else:
+                ssid, password = fields.get("ssid", ""), fields.get("password", "")
                 if not 1 <= len(ssid.encode()) <= 32 or not (
                     password == "" or 8 <= len(password) <= 63
                 ):
                     raise ValueError("Invalid Wi-Fi credentials")
                 with open(PATH + ".tmp", "w") as f:
                     json.dump({"ssid": ssid, "password": password}, f)
-                os.rename(PATH + ".tmp", PATH)
+                if hasattr(os, "replace"):
+                    os.replace(PATH + ".tmp", PATH)
+                else:
+                    os.rename(PATH + ".tmp", PATH)
                 if hasattr(os, "sync"):
                     os.sync()
                 changed = True
-                reply = b"Saved. The buoy will attempt Wi-Fi."
-            else:
-                reply = b"Use the setup page."
-            client.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\nContent-Length: " +
-                         str(len(reply)).encode() + b"\r\n\r\n" + reply)
+                self.result(client, wants_json, 200, "Wi-Fi settings saved. The buoy will attempt to connect.")
+        except (ValueError, TypeError, KeyError) as exc:
+            # Only static or known validation messages; do not echo submitted credentials.
+            message = str(exc)
+            if not message or len(message) > 160 or any(x in message for x in ("invalid literal", "unpack", "non-hex", "Unicode", "substring")):
+                message = "Invalid configuration request. Check the fields and try again."
+            try:
+                self.result(client, wants_json, 400, message)
+            except Exception:
+                pass
         except Exception:
-            pass
+            try:
+                self.result(client, wants_json, 500, "Request could not be confirmed. Check connection and device storage before retrying.")
+            except Exception:
+                pass
         finally:
             try:
                 client.close()
             except OSError:
                 pass
             if self.pending_password is not None:
+                # Allow the browser to receive the reconnect notice before disconnecting.
+                import time
+                time.sleep(1)
                 self.apply_password()
         return changed
+
+    def respond(self, client, status, content_type, body):
+        reason = {200: "OK", 202: "Accepted", 400: "Bad Request",
+                  403: "Forbidden", 404: "Not Found", 500: "Server Error"}[status]
+        header = ("HTTP/1.1 %d %s\r\nContent-Type: %s; charset=utf-8\r\n"
+                  "Cache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n"
+                  "Content-Length: %d\r\n\r\n" % (status, reason, content_type, len(body)))
+        client.write(header.encode() + body)
+
+    def result(self, client, wants_json, status, message, reconnect=False):
+        ok = 200 <= status < 300
+        if wants_json:
+            body = json.dumps({"ok": ok, "message": message, "reconnect": reconnect}).encode()
+            self.respond(client, status, "application/json", body)
+        else:
+            # Graceful fallback for browsers with JavaScript disabled or old cached pages.
+            body = page(self.control, self.token, self.password == DEFAULT_AP_PASSWORD,
+                        (ok, message, reconnect))
+            self.respond(client, status, "text/html", body)
