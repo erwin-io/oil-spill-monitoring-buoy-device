@@ -456,6 +456,9 @@ class UplinkTests(unittest.TestCase):
         clock=Clock()
         portal=PortalState()
         wifi=portal.wifi=Mock()
+        wifi.name="BlueGuard-test"
+        wifi.ap.active.return_value=True
+        wifi.ap.ifconfig.return_value=("192.168.4.1",)
         wifi.sta.active.return_value=True
         wifi.sta.isconnected.return_value=False
         queue=Queue()
