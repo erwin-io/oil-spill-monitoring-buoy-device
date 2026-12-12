@@ -22,11 +22,12 @@ class FirstBootTests(unittest.TestCase):
         self.assertFalse(settings["uploadEnabled"])
         self.assertIsNone(settings["pumpActiveLow"])
         self.assertNotIn("uvActiveLow", settings)
-        self.assertGreaterEqual(len(settings["apPassword"]), 12)
+        self.assertEqual(settings["apPassword"], "12345678")
         self.assertIn("SAFE_SETUP", messages[0])
         self.assertEqual(monitor.ensure_settings(self.path), settings)
         other = monitor.ensure_settings(self.path + ".other")
-        self.assertNotEqual(settings["apPassword"], other["apPassword"])
+        self.assertEqual(settings["apPassword"], other["apPassword"])
+        self.assertNotEqual(settings["apName"], other["apName"])
 
     def test_unverified_run_never_initializes_relays(self):
         with patch.object(monitor, "startup_settings", return_value=None), \

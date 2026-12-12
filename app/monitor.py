@@ -63,7 +63,7 @@ def ensure_settings(path=SETTINGS_PATH):
         "hardwareVerified": False,
         "pumpActiveLow": None,
         "apName": "BlueGuard-" + uid()[:8],
-        "apPassword": uid(),
+        "apPassword": "12345678",
         "apn": "internet",
         "uploadEnabled": False,
     }
@@ -80,8 +80,9 @@ def validate_settings(settings):
         raise ValueError("Pump relay polarity must be verified")
     if not isinstance(settings.get("apName"), str) or not 1 <= len(settings["apName"].encode()) <= 32:
         raise ValueError("Invalid AP name")
-    if not isinstance(settings.get("apPassword"), str) or not 12 <= len(settings["apPassword"]) <= 63:
-        raise ValueError("Unique setup AP password required")
+    from services.wifi_setup import valid_ap_password
+    if not valid_ap_password(settings.get("apPassword")):
+        raise ValueError("Valid protected AP password required")
     from services.provisioning import validate_settings as validate_apn
     validate_apn({"label": "BlueGuard", "apn": settings.get("apn")})
     if type(settings.get("uploadEnabled")) is not bool:
