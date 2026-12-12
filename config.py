@@ -3,6 +3,8 @@ PUMP_PIN = 14
 I2C_SDA = 8
 I2C_SCL = 9
 A7670C_CONFIG = {"uart_id": 1, "tx_pin": 17, "rx_pin": 18, "baudrate": 115200}
+# Probe host UART only; never persist a modem baud-rate change.
+A7670C_PROBE_BAUDS = (115200, 9600, 57600, 38400, 19200)
 
 # Every training row and production prediction uses the same five-spectrum median.
 SPECTRAL_REPEATS = 5

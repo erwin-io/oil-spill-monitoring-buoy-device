@@ -264,3 +264,55 @@ class PersistentConnectivityTests(unittest.TestCase):
         with self.assertRaises(CellularError) as exc:
             A7670CPPP(uart,clock,PPP).connect("internet",should_stop=lambda:clock.ms>=3000)
         self.assertEqual(exc.exception.code,"CANCELLED")
+
+class UARTRecoveryTests(unittest.TestCase):
+    def test_stale_burst_larger_than_old_limit(self):
+        uart=UART({"AT":b"\r\nOK\r\n"})
+        uart.buffer.extend(b"x"*1800)
+        terminal=ATLineTerminal(uart,Clock())
+        self.assertEqual(terminal.command("AT"),[])
+        self.assertEqual(terminal.discarded_bytes,1800)
+
+    def test_non_progressing_uart_drain_is_bounded(self):
+        class StuckUART(UART):
+            def any(self):return 1
+            def read(self,n):return None
+        clock=Clock()
+        terminal=ATLineTerminal(StuckUART({}),clock)
+        with self.assertRaises(CellularError) as exc:
+            terminal.command("AT")
+        self.assertEqual(exc.exception.code,"RX_BACKLOG")
+        self.assertEqual(clock.ms,500)
+
+    def test_baud_probe_uses_verified_speed_without_modem_reconfiguration(self):
+        uart=UART({})
+        rates=[]
+        def configure(baud):
+            rates.append(baud)
+            uart.responses["AT"]=b"\r\nOK\r\n" if baud==9600 else b""
+        modem=A7670CPPP(uart,Clock(),PPP,configure,(115200,9600,57600))
+        modem.discover_command_mode(ATLineTerminal(uart,modem.clock),lambda:None)
+        self.assertEqual(rates,[115200,9600])
+        self.assertEqual(modem.baudrate,9600)
+        self.assertEqual(uart.calls,["AT","AT","AT"])
+
+    def test_baud_probe_rejects_single_spurious_ok(self):
+        uart=UART({})
+        rates=[]
+        def configure(baud):
+            rates.append(baud)
+            uart.responses["AT"]=b""
+        original=uart.write
+        def write(raw):
+            if rates[-1]==115200 and len(uart.calls)==0:
+                uart.responses["AT"]=b"OK\r\n"
+            elif rates[-1]==9600:
+                uart.responses["AT"]=b"OK\r\n"
+            else:
+                uart.responses["AT"]=b""
+            return original(raw)
+        uart.write=write
+        modem=A7670CPPP(uart,Clock(),PPP,configure,(115200,9600))
+        modem.discover_command_mode(ATLineTerminal(uart,modem.clock),lambda:None)
+        self.assertEqual(modem.baudrate,9600)
+        self.assertEqual(rates,[115200,9600])
