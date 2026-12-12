@@ -44,7 +44,7 @@ def page(control, token):
     if control is None:
         return (html + '<p>Serial maintenance session: use Thonny for operations.</p>').encode()
     state = control.snapshot()
-    html += '<section><h2>Mode: ' + escape(state["mode"]) + '</h2><p>' + ('Busy / queued' if state["busy"] or state["pending"] else 'Idle') + '</p><pre>' + escape(state["message"]) + '</pre><a href="/">Refresh status</a></section>'
+    html += '<section><h2>Mode: ' + escape(state["mode"]) + '</h2><p>' + ('Busy / queued' if state["busy"] or state["pending"] else 'Idle') + '</p><pre>' + escape(state["message"]) + '</pre><a href="/">Refresh status</a><small>Refresh to see current progress. Do not resubmit while busy.</small></section>'
     def form(action, title, warning, inputs=""):
         return '<section><h3>' + title + '</h3><p>' + warning + '</p><form method="post" action="/control">' + hidden + '<input type="hidden" name="action" value="' + action + '">' + inputs + '<label>Type YES after checking safety<input name="confirm" required maxlength="3"></label><button>' + title + '</button></form></section>'
     if state["mode"] == "AUTO":

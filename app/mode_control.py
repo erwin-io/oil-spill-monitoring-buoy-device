@@ -38,8 +38,12 @@ def persist_mode(settings, mode, interface="web", path=None):
     else:
         raise ValueError("Invalid mode")
     save_settings(updated, SETTINGS_PATH if path is None else path)
-    settings.clear()
-    settings.update(updated)
+    # Keep credentials and network settings available to the uplink thread.
+    for key in ("bootMode", "maintenanceInterface"):
+        if key in updated:
+            settings[key] = updated[key]
+        else:
+            settings.pop(key, None)
 
 
 def empty_records(cycle, group, condition, count, output=print, save=None):
@@ -54,7 +58,11 @@ def empty_records(cycle, group, condition, count, output=print, save=None):
     dry = SamplingCycle(cycle.clock, lambda enabled: None, cycle.sensor)
     for i in range(count):
         start = dry.clock.ticks_ms()
-        record = dry.run(include_raw=True)
+        output("EMPTY acquisition %d/%d; pump remains OFF" % (i + 1, count))
+        def dry_progress(message):
+            if message.startswith("AS7341:"):
+                output(message)
+        record = dry.run(include_raw=True, progress=dry_progress)
         record.update(sampleGroup=group, label="EMPTY", waterType="AIR", oilType="",
                       concentrationNote=condition, sampleNumber=i + 1)
         if save is None:
@@ -102,6 +110,7 @@ class ModeControl:
         self.lock = _thread.allocate_lock()
         self.pending = None
         self.busy = False
+        self.active = None
         self.cancel = False
         self.message = "Ready"
         self.fault = False
@@ -136,6 +145,8 @@ class ModeControl:
             with self.lock:
                 if self.mode != MAINTENANCE:
                     raise ValueError("Switch to maintenance to stop automatic monitoring")
+                if self.active in ("auto", "maintenance"):
+                    raise ValueError("Mode transition underway; refresh status")
                 self.cancel = True
                 self.pending = None
                 self.message = "Stopping maintenance operation"
@@ -156,12 +167,14 @@ class ModeControl:
             self.pending = None
             if job is not None:
                 self.busy = True
+                self.active = job[0]
                 self.cancel = False
             return job
 
     def finish(self, message):
         with self.lock:
             self.busy = False
+            self.active = None
             self.message = message
 
     def change_mode(self, mode):
@@ -192,7 +205,8 @@ class ModeControl:
                 from app.dataset_recorder import append_record
                 append_record(record)
                 self.report("Spectrum: " + str(record["uvOn"]))
-            record_samples(cycle, args["meta"], args["count"], collect, self.report)
+            record_samples(cycle, args["meta"], args["count"], collect, self.report,
+                           progress=self.report)
 
     def serve(self):
         from app.monitor import NetworkRuntime, relay, run

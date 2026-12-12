@@ -58,7 +58,7 @@ def append_record(record, path=DATASET, folder=DATA_DIR):
     if hasattr(os, "sync"):
         os.sync()
 
-def record_samples(cycle, meta, count, save=append_record, output=print):
+def record_samples(cycle, meta, count, save=append_record, output=print, progress=None):
     validate_count(count)
     meta = metadata(meta["sampleGroup"], meta["label"], meta["waterType"],
                     meta.get("oilType", ""), meta.get("concentrationNote", ""))
@@ -66,7 +66,11 @@ def record_samples(cycle, meta, count, save=append_record, output=print):
     # Repeated cycles use the same group; they are not independent samples.
     for index in range(count):
         start = cycle.clock.ticks_ms()
-        record = cycle.run(include_raw=True)
+        if progress is None:
+            record = cycle.run(include_raw=True)
+        else:
+            progress("Acquisition %d/%d" % (index + 1, count))
+            record = cycle.run(include_raw=True, progress=progress)
         record.update(meta)
         record["sampleNumber"] = index + 1
         save(record)

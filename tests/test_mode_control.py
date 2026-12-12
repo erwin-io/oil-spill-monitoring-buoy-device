@@ -51,3 +51,28 @@ class ModeTests(unittest.TestCase):
         with self.assertRaises(OperationCancelled):
             c.sleep_ms(30000)
         self.assertEqual(clock.now, 200)
+
+    def test_stop_cannot_race_active_auto_transition(self):
+        c = ModeControl({"bootMode": "maintenance"})
+        c.request({"action": "auto", "confirm": "YES"})
+        self.assertEqual(c.begin_pending()[0], "auto")
+        with self.assertRaises(ValueError):
+            c.request({"action": "stop", "confirm": "YES"})
+        self.assertFalse(c.stopped())
+
+    def test_page_escapes_progress_and_hides_hardware_actions_in_auto(self):
+        from services.wifi_setup import page
+        c = ModeControl({})
+        c.message = "<script>alert(1)</script>"
+        html = page(c, "test-token").decode()
+        self.assertIn("&lt;script&gt;", html)
+        self.assertNotIn("<script>alert(1)</script>", html)
+        self.assertIn('value="maintenance"', html)
+        self.assertNotIn('value="flush"', html)
+        self.assertIn('value="test-token"', html)
+        c.mode = "MAINTENANCE"
+        html = page(c, "test-token").decode()
+        self.assertIn('value="empty"', html)
+        self.assertIn('value="flush"', html)
+        c.busy = True
+        self.assertNotIn('value="flush"', page(c, "test-token").decode())
