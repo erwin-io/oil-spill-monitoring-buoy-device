@@ -23,8 +23,10 @@ async function refresh(){
     if(next&&!submitting&&g===generation){
       if(old.getAttribute("data-key")!==next.getAttribute("data-key"))old.replaceWith(next);
       else{
-        var msg=old.querySelector("#status-message"),src=next.querySelector("#status-message");
-        if(msg&&src)msg.textContent=src.textContent;
+        ["#status-message","#last-oil-check","#last-oil-time"].forEach(function(id){
+          var msg=old.querySelector(id),src=next.querySelector(id);
+          if(msg&&src)msg.textContent=src.textContent;
+        });
       }
     }
   }catch(e){/* Status polling never resubmits or erases the dashboard. */}

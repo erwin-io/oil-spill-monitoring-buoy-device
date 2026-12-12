@@ -110,7 +110,8 @@ class FirstBootTests(unittest.TestCase):
         record = {"classification": "INCONCLUSIVE", "qualityFlags": ["MODEL_NOT_VALIDATED"], "uvOn": {}}
         status = monitor.detection_status(record, model)
         self.assertEqual(status["candidateLabel"], "PETROLEUM_OIL")
-        self.assertEqual(status["classification"], "INCONCLUSIVE")
+        self.assertEqual(status["classification"], "OIL_CHECK_UNVERIFIED")
+        self.assertEqual(record["oilSignal"], "OIL_LIKE_SIGNAL")
         self.assertFalse(status["benchValidated"])
         self.assertNotIn("candidateLabel", record)
 
@@ -121,27 +122,28 @@ class FirstBootTests(unittest.TestCase):
                   "network": {"route": "WIFI", "ap": {"active": False},
                               "sta": {"active": True, "connected": True, "ip": "192.168.1.2"}}}
         out = monitor.format_live_result(status, "sample", True)
-        self.assertIn("OIL: YES", out)
+        self.assertIn("Experimental oil signal: Oil-like signal", out)
         self.assertIn("Model score: 92.51%", out)
-        self.assertNotIn("Official result:", out)
+        self.assertIn("Oil check: not verified", out)
         self.assertIn("EXPERIMENTAL MODEL PREDICTION (NOT VALIDATED)", out)
         self.assertIn("STA: ON / CONNECTED", out)
         self.assertIn("Local record: SAVED", out)
         status["candidateLabel"] = "NORMAL"
-        self.assertIn("OIL: NO", monitor.format_live_result(status, "sample", True))
+        self.assertIn("Experimental oil signal: No oil-like signal", monitor.format_live_result(status, "sample", True))
         for label in (None, "INTERFERENCE"):
             status["candidateLabel"] = label
             status["modelScore"] = None
             out = monitor.format_live_result(status, "sample", False)
-            self.assertIn("OIL: UNAVAILABLE", out)
+            self.assertIn("Experimental oil signal: Not available", out)
             self.assertIn("Local record: NOT SAVED", out)
 
     def test_approved_display_retains_classification(self):
         result = {"candidateLabel": "PETROLEUM_OIL", "modelScore": .7,
                   "benchValidated": True, "classification": "INCONCLUSIVE"}
         out = monitor.format_oil_prediction(result)
-        self.assertIn("OIL: YES", out)
-        self.assertIn("Validated classification: INCONCLUSIVE", out)
+        self.assertIn("Experimental oil signal: Oil-like signal", out)
+        self.assertIn("Oil check: not verified", out)
+        self.assertNotIn("INCONCLUSIVE", out)
 
     def test_network_runtime_starts_only_once_and_stops_explicitly(self):
         from unittest.mock import Mock
@@ -197,12 +199,12 @@ class FirstBootTests(unittest.TestCase):
         status = {"candidateLabel": None, "modelScore": None,
                   "benchValidated": False, "predictionReason": "SPECTRUM_OUTSIDE_TRAINING_RANGE"}
         result = monitor.format_oil_prediction(status)
-        self.assertIn("OIL: UNAVAILABLE", result)
+        self.assertIn("Experimental oil signal: Not available", result)
         self.assertIn("Reason: SPECTRUM_OUTSIDE_TRAINING_RANGE", result)
 
     def test_rejected_binary_prediction_visible_but_never_classified(self):
         from unittest.mock import Mock
-        for label, display in (("NORMAL", "NO"), ("PETROLEUM_OIL", "YES")):
+        for label, display in (("NORMAL", "No oil-like signal"), ("PETROLEUM_OIL", "Oil-like signal")):
             for reason in ("SPECTRUM_OUTSIDE_TRAINING_RANGE", "LOW_MODEL_CONFIDENCE"):
                 model = Mock(accepted=True)
                 model.assess.return_value = (None, None, reason)
@@ -210,11 +212,13 @@ class FirstBootTests(unittest.TestCase):
                 record = {"classification": "INCONCLUSIVE", "qualityFlags": [], "uvOn": {}}
                 result = monitor.detection_status(record, model)
                 out = monitor.format_oil_prediction(result)
-                self.assertIn("OIL: " + display, out)
+                self.assertIn("Experimental oil signal: " + display, out)
                 self.assertIn("Model score: 51.00%", out)
                 self.assertIn("Reliability: REJECTED", out)
                 self.assertIn(reason, record["qualityFlags"])
-                self.assertEqual(record["classification"], "INCONCLUSIVE")
+                self.assertEqual(record["classification"], "OIL_CHECK_RETEST")
+                self.assertIn("Oil check: retest needed", out)
+                self.assertIn(record["oilSignal"], ("OIL_LIKE_SIGNAL", "NO_OIL_LIKE_SIGNAL"))
                 self.assertNotIn("candidateLabel", record)
 
     def test_missing_invalid_and_interference_do_not_fabricate_binary_prediction(self):
@@ -225,7 +229,7 @@ class FirstBootTests(unittest.TestCase):
             record = {"classification": "INCONCLUSIVE", "qualityFlags": [], "uvOn": {}}
             status = monitor.detection_status(record, model)
             model.predict.assert_not_called()
-            self.assertIn("OIL: UNAVAILABLE", monitor.format_oil_prediction(status))
+            self.assertIn("Experimental oil signal: Not available", monitor.format_oil_prediction(status))
 
     def test_pump_timer_cuts_power_and_latches(self):
         from unittest.mock import Mock
@@ -255,7 +259,7 @@ class FirstBootTests(unittest.TestCase):
         messages = []
         queue = Mock()
         def save(record):
-            self.assertIn("OIL: YES", messages[0])
+            self.assertIn("Experimental oil signal: Oil-like signal", messages[0])
             self.assertIn("Local record: PENDING", messages[0])
             raise OSError("full")
         queue.save.side_effect = save

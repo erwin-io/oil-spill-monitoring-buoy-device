@@ -76,3 +76,13 @@ class ModeTests(unittest.TestCase):
         self.assertIn('value="flush"', html)
         c.busy = True
         self.assertNotIn('value="flush"', page(c, "test-token").decode())
+
+    def test_latest_oil_check_remains_visible_during_progress(self):
+        from services.wifi_setup import page
+        c = ModeControl({})
+        c.record_oil_check("Oil check: retest needed", "2026-12-12T10:41:20Z")
+        c.report("Filling: 10/30 seconds")
+        html = page(c, "test-token").decode()
+        self.assertIn("Oil check: retest needed", html)
+        self.assertIn("2026-12-12T10:41:20Z", html)
+        self.assertIn("Filling: 10/30 seconds", html)

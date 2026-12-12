@@ -95,3 +95,6 @@ Browser script and notification CSS are separate manifest-managed static files o
 
 ## Consumer reading-log timestamps
 No external RTC hardware is required. The ESP32's built-in clock is synchronized with NTP on the existing uplink worker, retries failure after 60 s, refreshes every six hours after success, and resynchronizes on route changes. NTP failure does not mark synchronization successful or stop measurement acquisition. The existing UTC timestamp field stays nullable on invalid clock dates; the server receipt time remains separate. No retrospective timestamps are invented for older queued readings. No additional thread, sensor configuration, model, pump timing or API payload change.
+
+## Oil-check results
+Deploy the compatible API before flashing this revision. New V7 measurements use OIL_CHECK_RETEST for rejected readings or OIL_CHECK_UNVERIFIED for other pilot readings. Actual binary model candidates, when available, are recorded separately as oilSignal (OIL_LIKE_SIGNAL / NO_OIL_LIKE_SIGNAL); never confirmed oil or safe water. Serial and local AP use readable oil-check terms. Existing queued files are not rewritten. Calibration labels and training internals remain unchanged. No pump, optical, timing, network, or RTC hardware changes.

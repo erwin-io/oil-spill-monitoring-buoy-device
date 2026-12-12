@@ -172,8 +172,21 @@ def relay(pin_number, active_low):
     return PumpDeadline(pin, off, Timer(0), Timer.ONE_SHOT)
 
 
+def oil_check_status(flags, reported=None):
+    rejected = ("SPECTRUM_OUTSIDE_TRAINING_RANGE", "LOW_MODEL_CONFIDENCE",
+                "MODEL_INPUT_INVALID", "SENSOR_ERROR", "SATURATED")
+    if reported == "OIL_CHECK_RETEST" or any(flag in rejected for flag in flags):
+        return "OIL_CHECK_RETEST"
+    return "OIL_CHECK_UNVERIFIED"
+
+
+def oil_check_label(status):
+    return ("Oil check: retest needed" if status == "OIL_CHECK_RETEST"
+            else "Oil check: not verified")
+
+
 def detection_status(record, model):
-    """Serial-only experimental output; never upgrades official classification."""
+    """Preserve experimental signal separately from the official V7 oil check."""
     label, score, reason = (None, None, "MODEL_UNAVAILABLE") if model is None else model.assess(record)
     # Official classification uses only the guarded assessment.
     classify(record, model, (label, score, reason))
@@ -186,6 +199,12 @@ def detection_status(record, model):
                 label, score = raw_label, raw_score
         except (ValueError, KeyError, TypeError, MemoryError):
             pass
+    # Bench approval is not independent field validation. Never publish a
+    # definitive oil/clean-water result from V7, even for an approved model.
+    record["classification"] = oil_check_status(record["qualityFlags"])
+    signal = {"PETROLEUM_OIL": "OIL_LIKE_SIGNAL", "NORMAL": "NO_OIL_LIKE_SIGNAL"}.get(label)
+    if signal is not None:
+        record["oilSignal"] = signal
     return {"classification": record["classification"], "candidateLabel": label,
             "modelScore": score, "predictionReason": reason,
             "benchValidated": bool(model and model.accepted),
@@ -193,24 +212,25 @@ def detection_status(record, model):
 
 
 def format_oil_prediction(status):
-    """Binary candidate display, never a substitute for validated classification."""
+    """Plain language official status first; actual candidate is experimental."""
     label = status.get("candidateLabel")
-    oil = {"PETROLEUM_OIL": "YES", "NORMAL": "NO"}.get(label, "UNAVAILABLE")
+    signal = {"PETROLEUM_OIL": "Oil-like signal", "NORMAL": "No oil-like signal"}.get(label, "Not available")
     score = status.get("modelScore")
-    lines = ["OIL: " + oil,
+    flags = status.get("qualityFlags", [])
+    reason = status.get("predictionReason")
+    check = oil_check_status(flags + ([reason] if reason else []), status.get("classification"))
+    lines = [oil_check_label(check),
+             "Experimental oil signal: " + signal,
              "Model score: " + ("%.2f%%" % (score * 100) if score is not None else "N/A")]
-    if status.get("predictionReason"):
+    if reason:
         lines.append("Reliability: REJECTED - DO NOT USE AS CONFIRMED DETECTION")
-        lines.append("Reason: " + status["predictionReason"])
-    if status.get("benchValidated"):
-        lines.append("Validated classification: " + status["classification"])
-    else:
-        lines.append("Result type: EXPERIMENTAL MODEL PREDICTION (NOT VALIDATED)")
+        lines.append("Reason: " + reason)
+    lines.append("Result type: EXPERIMENTAL MODEL PREDICTION (NOT VALIDATED)")
     return "\n".join(lines)
 
 
 def format_live_result(status, measurement_id, saved):
-    """Readable serial output only; official and stored classes are unchanged."""
+    """Readable oil-check status, with separate diagnostic signal and score."""
     net = status.get("network", {})
     ap, sta = net.get("ap", {}), net.get("sta", {})
     def on_off(value):
@@ -341,6 +361,8 @@ def run(network=None, pump=None, cancelled=None, progress=print):
                                "uptimeTicksMs": clock.ticks_ms()})
                 print("Running Random Forest prediction")
                 result = detection_status(record, model)
+                if network.control is not None:
+                    network.control.record_oil_check(oil_check_label(record["classification"]), record["measuredAt"])
                 print("Prediction complete")
                 result["network"] = network.status
                 result["uploadEnabled"] = settings["uploadEnabled"]

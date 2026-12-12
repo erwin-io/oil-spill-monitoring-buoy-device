@@ -147,6 +147,9 @@ def operation_panel(control, token):
     state = control.snapshot()
     key = "%s-%s-%s-%s" % (state["mode"], state["busy"], state["pending"], state["fault"])
     html = '<div id="operations" data-key="' + escape(key) + '"><section><h2>Mode: ' + escape(state["mode"]) + '</h2><p>' + ('Busy / queued' if state["busy"] or state["pending"] else 'Idle') + '</p><pre id="status-message">' + escape(state["message"]) + '</pre><a id="refresh-status" href="/">Refresh status</a><small>Status refreshes automatically. Do not resubmit while busy.</small></section>'
+    # Keep the last completed result visible while progress text changes.
+    oil_check = '<section><h2>Latest oil check</h2><p id="last-oil-check">' + escape(state.get("lastOilCheck", "Awaiting oil check")) + '</p><p id="last-oil-time">' + escape(state.get("lastOilCheckAt") or "Reading time unavailable") + '</p><small>Experimental monitoring; not a confirmed oil spill or clean-water result.</small></section>'
+    html = html.replace('</section>', '</section>' + oil_check, 1)
     def form(action, title, warning, inputs=""):
         return '<section><h3>' + title + '</h3><p>' + warning + '</p><form method="post" action="/control">' + hidden + '<input type="hidden" name="action" value="' + action + '">' + inputs + '<label>Type YES after checking safety<input name="confirm" required maxlength="3"></label><button>' + title + '</button></form></section>'
     if state["mode"] == "AUTO":

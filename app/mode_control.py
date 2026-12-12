@@ -113,12 +113,20 @@ class ModeControl:
         self.active = None
         self.cancel = False
         self.message = "Ready"
+        self.last_oil_check = "Awaiting oil check"
+        self.last_oil_check_at = None
         self.fault = False
 
     def snapshot(self):
         with self.lock:
             return {"mode": self.mode, "busy": self.busy, "pending": self.pending is not None,
-                    "message": self.message, "fault": self.fault}
+                    "message": self.message, "fault": self.fault,
+                    "lastOilCheck": self.last_oil_check, "lastOilCheckAt": self.last_oil_check_at}
+
+    def record_oil_check(self, label, measured_at):
+        with self.lock:
+            self.last_oil_check = label
+            self.last_oil_check_at = measured_at
 
     def stopped(self):
         with self.lock:
