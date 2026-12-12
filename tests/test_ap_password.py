@@ -47,7 +47,9 @@ class APPasswordTests(unittest.TestCase):
             self.assertIn("/control", html)
             self.assertIn("Mode: AUTO", html)
             self.assertLess(html.index("Mode: AUTO"), html.index('id="ap"'))
-            self.assertEqual(html.count('type="password"'), 4)
+            # Count input elements, not the JavaScript assignment that masks them.
+            import re
+            self.assertEqual(len(re.findall(r'<input[^>]*type="password"', html)), 4)
             self.assertEqual(html.count('onclick="togglePassword(this)"'), 4)
             for name in ("password", "current", "new", "repeat"):
                 self.assertIn('aria-controls="' + name + '"', html)
