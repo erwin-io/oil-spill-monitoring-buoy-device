@@ -81,7 +81,10 @@ def portal_worker(clock, settings, should_stop, control, portal):
                 worst_ms = max(worst_ms, duration)
                 requests += 1
                 if clock.ticks_diff(clock.ticks_ms(), last_report) >= 60000:
-                    print("AP service: polls=%d max_poll_ms=%d" % (requests, worst_ms))
+                    import gc
+                    free = gc.mem_free() if hasattr(gc, "mem_free") else -1
+                    print("AP service: polls=%d max_poll_ms=%d free_heap_bytes=%d" %
+                          (requests, worst_ms, free))
                     requests, worst_ms, last_report = 0, 0, clock.ticks_ms()
                 clock.sleep_ms(20)
             except Exception as exc:
@@ -91,9 +94,10 @@ def portal_worker(clock, settings, should_stop, control, portal):
                         wifi.close_listener()
                     except Exception:
                         pass
-                    # STA may operate even if the HTTP listener is temporarily broken.
-                    if wifi.ap_configured:
-                        portal.wifi = wifi
+                    # An AP setup failure must not stall cloud connectivity.
+                    # The failed security setup leaves the AP inactive; retry
+                    # it separately while the uplink owns STA.
+                    portal.wifi = wifi
                 clock.sleep_ms(250)
     finally:
         if wifi is not None:

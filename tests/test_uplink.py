@@ -210,3 +210,88 @@ class UplinkTests(unittest.TestCase):
         wifi.close.assert_called_once()
         lte.assert_not_called()
         tls.assert_not_called()
+
+
+    def test_ap_serves_while_cloud_transport_is_blocked(self):
+        import threading
+        from app.runtime import SystemClock
+        from services.uplink import worker, portal_worker, PortalState
+        from unittest.mock import Mock, patch
+        clock = SystemClock()
+        portal = PortalState()
+        wifi = Mock()
+        wifi.name = "BlueGuard-test"
+        wifi.ap.active.return_value = True
+        wifi.sta.active.return_value = True
+        wifi.sta.isconnected.return_value = True
+        wifi.ap.ifconfig.return_value = ("192.168.4.1",)
+        wifi.sta.ifconfig.return_value = ("192.168.1.20",)
+        stop = threading.Event()
+        uploading = threading.Event()
+        served = threading.Event()
+        release = threading.Event()
+        failures = []
+        queue = Queue()
+        settings = {"apName": "BlueGuard-test", "apPassword": "secret123",
+                    "apn": "internet", "uploadEnabled": True}
+        def poll():
+            if uploading.is_set() and not release.is_set():
+                served.set()
+            return False
+        wifi.poll.side_effect = poll
+        def blocked_request(*args):
+            uploading.set()
+            if not release.wait(3):
+                raise RuntimeError("Test release timed out")
+            return {"status": 201}
+        transport = Mock()
+        transport.request.side_effect = blocked_request
+        def guarded(target, args):
+            try:
+                target(*args)
+            except BaseException as exc:
+                failures.append(exc)
+        ap = threading.Thread(target=guarded, args=(portal_worker,
+            (clock, settings, stop.is_set, None, portal)), daemon=True)
+        cloud = threading.Thread(target=guarded, args=(worker,
+            (clock, queue, settings, stop.is_set, None, portal)), daemon=True)
+        with patch("services.uplink.WifiSetup", return_value=wifi), \
+             patch("services.uplink.load_wifi", return_value=("test", "secret123")), \
+             patch("services.uplink.load_identity", return_value={"deviceId": "x", "deviceKey": "y"}), \
+             patch("services.uplink.load_cloud_profile", return_value={}), \
+             patch("services.uplink.create_verified_transport", return_value=transport), \
+             patch("builtins.print"):
+            ap.start()
+            cloud.start()
+            try:
+                self.assertTrue(uploading.wait(2), "Cloud did not enter transport")
+                self.assertTrue(served.wait(2), "AP did not poll during blocked cloud request")
+                self.assertEqual(queue.acked, [])
+            finally:
+                stop.set()
+                release.set()
+                ap.join(3)
+                cloud.join(3)
+        self.assertFalse(ap.is_alive())
+        self.assertFalse(cloud.is_alive())
+        self.assertEqual(failures, [])
+        self.assertEqual(queue.acked, ["sample.json"])
+
+    def test_ap_setup_failure_still_publishes_sta_handle(self):
+        from services.uplink import portal_worker, PortalState
+        from unittest.mock import Mock, patch
+        class Clock:
+            now = 0
+            def ticks_ms(self): return self.now
+            def ticks_diff(self, a, b): return a - b
+            def sleep_ms(self, ms): self.now += ms
+        clock = Clock()
+        wifi = Mock()
+        wifi.ap_configured = False
+        wifi.open.side_effect = OSError(5)
+        portal = PortalState()
+        with patch("services.uplink.WifiSetup", return_value=wifi), patch("builtins.print"):
+            portal_worker(clock, {"apName":"test","apPassword":"secret123"},
+                          lambda: clock.now >= 250, None, portal)
+        self.assertIs(portal.wifi, wifi)
+        wifi.close_listener.assert_called_once()
