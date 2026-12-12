@@ -225,6 +225,7 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
     cellular = None
     lte_state = "NOT_CONNECTED"
     signal_dbm = None
+    lte_error = None
     last_status = None
     route = None
     last_sta = last_upload = last_lte = None
@@ -246,7 +247,7 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
             except Exception:
                 pass
         status = network_status(wifi, route, phase, sta,
-                                {"state": lte_state, "signalStrengthDbm": signal_dbm, "ip": ip})
+                                {"state": lte_state, "signalStrengthDbm": signal_dbm, "ip": ip, "lastError": lte_error})
         if status != last_status:
             last_status = status
             if on_status is not None:
@@ -320,6 +321,7 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                         try:
                             disable_sta()
                             lte_state = "CONNECTING"
+                            lte_error = None
                             signal_dbm = None
                             report("LTE_CONNECTING")
                             cellular = open_board_cellular(clock)
@@ -338,6 +340,15 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                                 lte_state = cellular.status
                             else:
                                 lte_state = "MODEM_UNAVAILABLE"
+                            # Only fixed driver codes or exception class names;
+                            # never print raw modem replies, APN, or credentials.
+                            code = getattr(exc, "code", None)
+                            if isinstance(code, str) and 1 <= len(code) <= 40 and all(
+                                    c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for c in code):
+                                lte_error = code
+                            else:
+                                lte_error = type(exc).__name__
+                            print("LTE failure stage:", lte_state, "reason:", lte_error)
                             error_details("LTE_CONNECT", exc)
                             release_cellular()
                             lte_delay = min(LTE_RETRY_MAX_MS, lte_delay * 2) if last_lte is not None else LTE_RETRY_INITIAL_MS
@@ -423,6 +434,7 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                 release_cellular()
                 route = None
                 lte_state = "LINK_ERROR"
+                lte_error = type(exc).__name__
                 last_lte = clock.ticks_ms()
                 time_sync.tick(None)
                 report("RETRY")

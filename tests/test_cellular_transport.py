@@ -195,3 +195,33 @@ class ModemRecoveryTests(unittest.TestCase):
         self.assertIsNone(modem.signal_dbm)
         modem.disconnect()
         self.assertIsNone(modem.ppp)
+
+class ModemStageDiagnosticsTests(unittest.TestCase):
+    def test_probe_timeout_reports_escape_stage(self):
+        modem=A7670CPPP(UART({}),Clock(),PPP)
+        with self.assertRaises(CellularError) as exc:
+            modem.connect("internet")
+        self.assertEqual(modem.status,"AT_ESCAPE")
+        self.assertEqual(exc.exception.code,"AT_TIMEOUT")
+
+    def test_sim_error_reports_stage_and_numeric_code(self):
+        modem=A7670CPPP(UART({"AT":b"OK\r","ATE0":b"OK\r",
+                             "AT+CPIN?":b"+CME ERROR: 10\r"}),Clock(),PPP)
+        with self.assertRaises(CellularError) as exc:
+            modem.connect("internet")
+        self.assertEqual(modem.status,"SIM_CHECK")
+        self.assertEqual(exc.exception.code,"CME_ERROR_10")
+
+    def test_echo_rejection_distinct_from_sim(self):
+        modem=A7670CPPP(UART({"AT":b"OK\r","ATE0":b"ERROR\r"}),Clock(),PPP)
+        with self.assertRaises(CellularError) as exc:
+            modem.connect("internet")
+        self.assertEqual(modem.status,"AT_ECHO_OFF")
+        self.assertEqual(exc.exception.code,"AT_REJECTED")
+
+    def test_non_numeric_modem_error_does_not_expose_reply(self):
+        terminal=ATLineTerminal(UART({"AT":b"+CME ERROR: private value\r\n"}),Clock())
+        with self.assertRaises(CellularError) as exc:
+            terminal.command("AT")
+        self.assertEqual(exc.exception.code,"CME_ERROR")
+        self.assertNotIn("private value",str(exc.exception))
