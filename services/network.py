@@ -128,3 +128,31 @@ def set_connectivity_mode(mode, path=CONNECTIVITY_PATH):
     if hasattr(os, "sync"):
         os.sync()
     return mode
+
+def ppp_ipv4(ppp):
+    """Require a usable unicast IPv4, including private carrier NAT addresses."""
+    if ppp is None:
+        return None
+    try:
+        address = ppp.ipconfig("addr4")
+        if isinstance(address, (tuple, list)):
+            address = address[0]
+        else:
+            address = ppp.ifconfig()[0]
+    except (AttributeError, OSError, ValueError, TypeError, IndexError):
+        try:
+            address = ppp.ifconfig()[0]
+        except (AttributeError, OSError, ValueError, TypeError, IndexError):
+            return None
+    if not isinstance(address, str):
+        return None
+    parts = address.split(".")
+    if len(parts)!=4 or any(not x or len(x)>3 or any(c not in "0123456789" for c in x) for x in parts):
+        return None
+    nums = [int(x) for x in parts]
+    if any(x>255 for x in nums) or not 0<nums[0]<224 or nums[0]==127 or nums[:2]==[169,254]:
+        return None
+    return address
+
+def ppp_ready(ppp):
+    return ppp is not None and ppp.isconnected() and ppp_ipv4(ppp) is not None

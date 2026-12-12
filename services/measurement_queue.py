@@ -5,6 +5,7 @@ import os
 class MeasurementQueue:
     def __init__(self, folder="/measurements-v7", limit=256):
         self.folder, self.limit = folder, limit
+        self.deferred = set()
         try:
             os.mkdir(folder)
         except OSError:
@@ -28,9 +29,18 @@ class MeasurementQueue:
         names = self.names()
         if not names:
             return None
-        path = self.folder + "/" + names[0]
+        # Rotate only explicitly rejected records; preserve every file.
+        candidates = [n for n in names if n not in self.deferred]
+        if not candidates:
+            self.deferred.clear()
+            candidates = names
+        path = self.folder + "/" + candidates[0]
         with open(path) as stream:
             return path, json.load(stream)
 
+    def defer(self, path):
+        self.deferred.add(path.rsplit('/',1)[-1])
+
     def acknowledge(self, path):
         os.remove(path)
+        self.deferred.discard(path.rsplit('/',1)[-1])

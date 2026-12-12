@@ -29,6 +29,7 @@ class PPP:
     def active(self,val):pass
     def connect(self):self.up=True
     def isconnected(self):return self.up
+    def ifconfig(self):return ('10.1.2.3',)*4 if self.up else ('0.0.0.0',)*4
     def disconnect(self):self.up=False
 
 class TerminalTests(unittest.TestCase):
@@ -183,6 +184,7 @@ class ModemRecoveryTests(unittest.TestCase):
             def __init__(self,uart): self.up=False
             def connect(self): self.up=True
             def isconnected(self): return self.up
+            def ifconfig(self): return ('10.1.2.3',)*4
             def disconnect(self): self.up=False
         uart=UART({"AT":b"OK\r\n","ATE0":b"OK\r\n",
                    "AT+CPIN?":b"+CPIN: READY\r\nOK\r\n",
@@ -316,3 +318,15 @@ class UARTRecoveryTests(unittest.TestCase):
         modem.discover_command_mode(ATLineTerminal(uart,modem.clock),lambda:None)
         self.assertEqual(modem.baudrate,9600)
         self.assertEqual(rates,[115200,9600])
+
+class PPPIPv4Tests(unittest.TestCase):
+    def test_waits_for_ip_after_link_flag(self):
+        clock=Clock()
+        class Delayed(PPP):
+            def ifconfig(self):
+                return ('10.1.2.3',)*4 if clock.ms>=3000 else ('0.0.0.0',)*4
+        uart=UART({"AT":b"OK\r\n","ATE0":b"OK\r\n","AT+CPIN?":b"+CPIN: READY\r\nOK\r\n","AT+CEREG?":b"+CEREG: 0,1\r\nOK\r\n","AT+CSQ":b"+CSQ: 23,0\r\nOK\r\n",'AT+CGDCONT=1,"IP","internet"':b"OK\r\n","ATD*99***1#":b"CONNECT\r\n"})
+        states=[]
+        self.assertTrue(A7670CPPP(uart,clock,Delayed).connect("internet",on_progress=states.append))
+        self.assertGreaterEqual(clock.ms,3000)
+        self.assertIn("PPP_IP_WAIT",states)

@@ -4,7 +4,7 @@ UART is the modem command port until CONNECT; PPP owns it after CONNECT.
 This driver never changes raw PWRKEY or touches pumps/LEDs. Serial pins are
 board deployment configuration, not proof of voltage translation.
 """
-from services.network import _registration, _sim_status, _attached, _signal
+from services.network import _registration, _sim_status, _attached, _signal, ppp_ready, ppp_ipv4
 
 class CellularError(Exception):
     def __init__(self, reason, code="CELLULAR_ERROR"):
@@ -176,8 +176,10 @@ class A7670CPPP:
         check_stop()
         from services.provisioning import validate_settings
         validate_settings({"label":"BlueGuard","apn":apn})
-        if self.ppp is not None and self.ppp.isconnected():
+        if ppp_ready(self.ppp):
             return True
+        if self.ppp is not None:
+            self.disconnect()
         at=ATLineTerminal(self.uart,self.clock)
         progress("PROBING")
         self.signal_dbm=None
@@ -230,13 +232,18 @@ class A7670CPPP:
             self.ppp.active(True)
         self.ppp.connect()
         start=self.clock.ticks_ms()
-        while not self.ppp.isconnected():
+        while not ppp_ready(self.ppp):
             check_stop()
+            if self.ppp.isconnected() and self.status != "PPP_IP_WAIT":
+                progress("PPP_IP_WAIT")
+                print("LTE PPP waiting for IPv4")
             if self.clock.ticks_diff(self.clock.ticks_ms(),start)>=ppp_timeout_ms:
+                state=self.status
                 self.disconnect()
-                self.status="PPP_NEGOTIATING"
-                raise CellularError("PPP connection timeout", "PPP_TIMEOUT")
+                self.status=state
+                raise CellularError("PPP connection timeout", "PPP_IPV4_TIMEOUT" if state=="PPP_IP_WAIT" else "PPP_TIMEOUT")
             self.clock.sleep_ms(250)
+        print("LTE IPv4 assigned:", ppp_ipv4(self.ppp))
         progress("PPP_CONNECTED")
         return True
 

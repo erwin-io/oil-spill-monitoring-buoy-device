@@ -517,3 +517,31 @@ class UplinkTests(unittest.TestCase):
                 self.assertFalse(thread.is_alive())
                 self.assertEqual(failures,[])
                 self.assertEqual(len(queue.names()),3)
+
+    def test_rejected_queue_record_does_not_block_other_readings(self):
+        import tempfile
+        from services.measurement_queue import MeasurementQueue
+        from services.uplink import safe_rejection
+        with tempfile.TemporaryDirectory() as folder:
+            q=MeasurementQueue(folder)
+            q.save({"measurementId":"a"})
+            q.save({"measurementId":"b"})
+            path,record=q.peek()
+            self.assertEqual(record["measurementId"],"a")
+            q.defer(path)
+            path,record=q.peek()
+            self.assertEqual(record["measurementId"],"b")
+            q.acknowledge(path)
+            self.assertEqual(q.peek()[1]["measurementId"],"a")
+            self.assertEqual(q.names(),["a.json"])
+        self.assertEqual(safe_rejection({"code":"VALIDATION_ERROR","body":{"error":{"details":[{"field":"measuredAt","message":"secret"},{"field":"private-value"}]}}}),("VALIDATION_ERROR",["measuredAt"]))
+
+    def test_zero_ip_blocks_network_upload(self):
+        from services.network import ppp_ready
+        from unittest.mock import Mock
+        modem=Mock()
+        modem.isconnected.return_value=True
+        modem.ifconfig.return_value=("0.0.0.0",)*4
+        self.assertFalse(ppp_ready(modem))
+        modem.ifconfig.return_value=("10.136.21.181",)*4
+        self.assertTrue(ppp_ready(modem))

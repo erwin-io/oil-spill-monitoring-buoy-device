@@ -110,3 +110,5 @@ One selected mode per boot: LTE (default) or WIFI. No automatic switch, even whe
 
 ### UART commissioning recovery
 The ESP32 scans the configured 115200 baud then 9600, 57600, 38400 and 19200; accepts a speed only after two complete AT/OK transactions. No AT+IPR write, factory reset, pin reassignment or power toggle. Stale RX drain is bounded by 4096 bytes / 500 ms, yielding on no progress. UART configured 8N1, no hardware flow control and 4096-byte RX buffer. Logs show only speed, result and byte counts, not raw modem content. If all speeds fail, verify main AT/data UART (not debug UART), module power and carrier-board level translation. Keep pump and UV disconnected for isolated electrical testing. Connectivity mode stays LTE and measurements remain offline until verified internet access.
+
+PPP must report connected and a usable IPv4 before NTP/HTTPS. Use ipconfig('addr4') where available. HTTP 422 logs allowlisted validation code and fields; known validation/timestamp rejections are rotated within the queue, never deleted or rewritten, and retried when other pending records have been attempted. Actual rejection cause must be confirmed from logs.

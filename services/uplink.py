@@ -11,9 +11,30 @@ def open_board_cellular(clock):
 from services.device_identity import load_identity
 from services.verified_https import load_cloud_profile, create_verified_transport
 from services.wifi_setup import WifiSetup, load_wifi
-from services.network import load_connectivity_mode
+from services.network import load_connectivity_mode, ppp_ready, ppp_ipv4
 
 PATH = "/api/v1/device/optical-measurements"
+
+def safe_rejection(response):
+    """Only known API codes/field paths; no response messages or values."""
+    code=response.get("code")
+    if code not in ("VALIDATION_ERROR","TIMESTAMP_OUT_OF_RANGE","MEASUREMENT_CONFLICT"):
+        code="UNCLASSIFIED"
+    body=response.get("body")
+    error=body.get("error") if isinstance(body,dict) else None
+    details=error.get("details") if isinstance(error,dict) else None
+    allowed=("schemaVersion","measurementId","measuredAt","bootId","uptimeTicksMs",
+             "sensor","excitationMode","opticalProfile","opticalProfile.gainCode",
+             "opticalProfile.atime","opticalProfile.astep","uvOn","repeatCount",
+             "classification","qualityFlags","oilSignal")
+    fields=[]
+    if isinstance(details,list):
+        for issue in details[:20]:
+            field=issue.get("field") if isinstance(issue,dict) else None
+            if isinstance(field,str) and (field in allowed or field in
+                    tuple("uvOn.f%d"%i for i in range(1,9)) or field==""):
+                fields.append(field or "root")
+    return code,fields
 
 def upload_one(queue, identity, transport):
     pending = queue.peek()
@@ -245,7 +266,7 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
         ip = None
         if route == "LTE" and cellular is not None:
             try:
-                ip = cellular.ppp.ifconfig()[0]
+                ip = ppp_ipv4(cellular.ppp)
             except Exception:
                 pass
         status = network_status(wifi, route, phase, sta,
@@ -295,7 +316,7 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                 route = None
                 if mode == "LTE":
                     disable_sta()
-                    if cellular is not None and cellular.ppp is not None and cellular.ppp.isconnected():
+                    if cellular is not None and ppp_ready(cellular.ppp):
                         route = "LTE"
                         lte_state = "PPP_CONNECTED"
                     else:
@@ -318,8 +339,8 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                                                  should_stop=should_stop, on_progress=modem_progress)
                                 if should_stop():
                                     break
-                                if not cellular.ppp.isconnected():
-                                    raise OSError("PPP link not ready")
+                                if not ppp_ready(cellular.ppp):
+                                    raise OSError("PPP IPv4 not ready")
                                 signal_dbm = cellular.signal_dbm
                                 route = "LTE"
                                 lte_state = "PPP_CONNECTED"
@@ -419,7 +440,12 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                                     retry_delay = 5000
                                     upload_delay = 1000
                                 else:
-                                    print("Upload retained; HTTP status:", status, "via", route)
+                                    code, fields = safe_rejection(response)
+                                    print("Upload retained; HTTP status:", status, "via", route,
+                                          "code:", code, "fields:", fields)
+                                    if status == 422 and code in ("VALIDATION_ERROR", "TIMESTAMP_OUT_OF_RANGE") and hasattr(queue,"defer"):
+                                        queue.defer(pending[0])
+                                        print("Rejected measurement retained; trying other queued readings next")
                                     upload_delay = retry_delay
                                     retry_delay = min(60000, retry_delay * 2)
                                     if status == 429:
