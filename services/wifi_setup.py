@@ -69,44 +69,69 @@ class WifiSetup:
         self.sta = network.WLAN(network.STA_IF)
         self.name, self.password = name, password
         self.server = None
+        self.server_ip = None
+        self.ap_configured = False
         self.control = None
         self.token = "".join("%02x" % b for b in os.urandom(16))
 
     def open(self):
         import socket
-        if self.server is not None or not 8 <= len(self.password) <= 63:
-            return
-        self.ap.active(True)
-        try:
-            # Newer ESP32 MicroPython uses security/key, older versions authmode/password.
-            try:
-                self.ap.config(ssid=self.name, key=self.password, security=3)
-            except (ValueError, TypeError):
-                self.ap.config(essid=self.name, password=self.password, authmode=3)
-            server = socket.socket()
+        if not 8 <= len(self.password) <= 63:
+            raise ValueError("Protected AP password required")
+        if not self.ap.active() or not self.ap_configured:
+            self.close_listener()
+            self.ap_configured = False
+            self.ap.active(True)
             try:
                 try:
-                    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                except (AttributeError, OSError):
-                    pass
-                server.bind((self.ap.ifconfig()[0], 80))
-                server.listen(1)
-                server.settimeout(0.1)
-                self.server = server
+                    self.ap.config(ssid=self.name, key=self.password, security=3)
+                except (ValueError, TypeError):
+                    self.ap.config(essid=self.name, password=self.password, authmode=3)
             except Exception:
-                server.close()
+                # Never leave an unverified/unprotected AP active.
+                self.ap.active(False)
                 raise
+            self.ap_configured = True
+            print("BlueGuard protected AP started:", self.name)
+        ip = self.ap.ifconfig()[0]
+        if self.server is not None and self.server_ip == ip:
+            return
+        self.close_listener()
+        if not ip or ip == "0.0.0.0":
+            raise OSError("AP address not ready")
+        server = socket.socket()
+        try:
+            try:
+                server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            except (AttributeError, OSError):
+                pass
+            server.bind((ip, 80))
+            server.listen(1)
+            server.settimeout(0.1)
+            self.server = server
+            self.server_ip = ip
         except Exception:
-            self.ap.active(False)
+            # Listener failure is not a reason to disconnect the protected AP.
+            server.close()
             raise
+        print("BlueGuard AP portal ready: http://" + ip)
 
-    def close(self):
+    def close_listener(self):
         server = self.server
         self.server = None
-        try:
-            if server is not None:
+        self.server_ip = None
+        if server is not None:
+            try:
                 server.close()
+            except OSError:
+                pass
+
+    def close(self):
+        # Explicit runtime shutdown only. Recoverable HTTP errors use close_listener.
+        try:
+            self.close_listener()
         finally:
+            self.ap_configured = False
             if self.ap.active():
                 self.ap.active(False)
 
@@ -115,8 +140,11 @@ class WifiSetup:
             return False
         try:
             client, _ = self.server.accept()
-        except OSError:
-            return False
+        except OSError as exc:
+            # EAGAIN / EWOULDBLOCK / ETIMEDOUT on MicroPython ports.
+            if exc.args and exc.args[0] in (11, 35, 110, 116):
+                return False
+            raise
         changed = False
         try:
             client.settimeout(1)
@@ -173,5 +201,8 @@ class WifiSetup:
         except Exception:
             pass
         finally:
-            client.close()
+            try:
+                client.close()
+            except OSError:
+                pass
         return changed

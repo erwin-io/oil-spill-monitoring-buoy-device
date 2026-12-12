@@ -119,3 +119,92 @@ class UplinkTests(unittest.TestCase):
         self.assertTrue(all(s["ap"]["active"] and s["sta"]["active"]
                             for s in snapshots if s["phase"] not in ("STARTING", "STOPPED")))
         self.assertEqual(snapshots[-1]["phase"], "STOPPED")
+
+
+    def test_listener_bind_failure_keeps_protected_ap_active_and_retries(self):
+        from services.wifi_setup import WifiSetup
+        from unittest.mock import Mock, patch
+        wifi = WifiSetup.__new__(WifiSetup)
+        wifi.name, wifi.password = "BlueGuard-test", "secret123"
+        wifi.ap = Mock()
+        active = [False]
+        def set_active(value=None):
+            if value is not None:
+                active[0] = value
+            return active[0]
+        wifi.ap.active.side_effect = set_active
+        wifi.ap.ifconfig.return_value = ("192.168.4.1",)
+        wifi.server, wifi.server_ip, wifi.ap_configured = None, None, False
+        bad, good, restored = Mock(), Mock(), Mock()
+        bad.bind.side_effect = OSError(98)
+        with patch("socket.socket", side_effect=[bad, good, restored]):
+            with self.assertRaises(OSError):
+                wifi.open()
+            self.assertTrue(active[0])
+            self.assertTrue(wifi.ap_configured)
+            self.assertIsNone(wifi.server)
+            bad.close.assert_called_once()
+            wifi.open()
+            self.assertIs(wifi.server, good)
+            wifi.ap.config.assert_called_once()
+            wifi.open()
+            wifi.ap.config.assert_called_once()
+            active[0] = False
+            wifi.open()
+            good.close.assert_called_once()
+            self.assertIs(wifi.server, restored)
+            self.assertTrue(active[0])
+            wifi.close()
+            self.assertFalse(active[0])
+
+    def test_ap_configuration_failure_disables_unverified_ap(self):
+        from services.wifi_setup import WifiSetup
+        from unittest.mock import Mock
+        wifi = WifiSetup.__new__(WifiSetup)
+        wifi.name, wifi.password = "BlueGuard-test", "secret123"
+        wifi.ap = Mock()
+        wifi.ap.config.side_effect = OSError(5)
+        wifi.server, wifi.server_ip, wifi.ap_configured = None, None, False
+        with self.assertRaises(OSError):
+            wifi.open()
+        wifi.ap.active.assert_called_with(False)
+        self.assertFalse(wifi.ap_configured)
+
+    def test_portal_accept_timeout_vs_broken_listener(self):
+        from services.wifi_setup import WifiSetup
+        from unittest.mock import Mock
+        wifi = WifiSetup.__new__(WifiSetup)
+        wifi.server = Mock()
+        wifi.server.accept.side_effect = OSError(110)
+        self.assertFalse(wifi.poll())
+        wifi.server.accept.side_effect = OSError(9)
+        with self.assertRaises(OSError):
+            wifi.poll()
+
+    def test_worker_recovers_listener_without_tearing_down_ap(self):
+        from services.uplink import worker
+        from unittest.mock import Mock, patch
+        class Clock:
+            now = 0
+            def ticks_ms(self): return self.now
+            def ticks_diff(self, a, b): return a - b
+            def sleep_ms(self, ms): self.now += ms
+        clock = Clock()
+        wifi = Mock()
+        wifi.name = "BlueGuard-test"
+        wifi.ap.active.return_value = True
+        wifi.sta.active.return_value = True
+        wifi.sta.isconnected.return_value = True
+        wifi.ap.ifconfig.return_value = ("192.168.4.1",)
+        wifi.sta.ifconfig.return_value = ("192.168.1.2",)
+        wifi.poll.side_effect = [OSError(9), False, False]
+        with patch("services.uplink.WifiSetup", return_value=wifi), \
+             patch("services.uplink.load_wifi", return_value=None), \
+             patch("builtins.print"):
+            worker(clock, Queue(), {"apName": "BlueGuard-test", "apPassword": "secret123",
+                                    "apn": "internet", "uploadEnabled": False},
+                   lambda: clock.now >= 3000)
+        wifi.close_listener.assert_called_once()
+        self.assertEqual(wifi.open.call_count, 3)
+        # Only explicit worker shutdown may close the full AP.
+        wifi.close.assert_called_once()

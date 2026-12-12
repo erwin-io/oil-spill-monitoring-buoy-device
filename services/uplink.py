@@ -95,18 +95,19 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, co
             try:
                 # Both interfaces stay active irrespective of menu or link route.
                 # The HTTP listener is bound only to the password-protected AP IP.
-                if not wifi.sta.active():
-                    wifi.sta.active(True)
                 changed = False
                 try:
                     wifi.open()
                     changed = wifi.poll()
                 except Exception as exc:
                     error_details("AP_PORTAL", exc)
+                    # Preserve the protected AP; retry only the HTTP listener.
                     try:
-                        wifi.close()
+                        wifi.close_listener()
                     except Exception:
                         pass
+                if not wifi.sta.active():
+                    wifi.sta.active(True)
                 stage = "STA_LINK_CHECK"
                 saved = load_wifi()
                 if changed or (not wifi.sta.isconnected() and due(last_sta, 30000)):
