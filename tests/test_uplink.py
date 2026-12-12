@@ -179,6 +179,8 @@ class UplinkTests(unittest.TestCase):
         wifi.server = Mock()
         wifi.server.accept.side_effect = OSError(110)
         self.assertFalse(wifi.poll())
+        wifi.server.accept.side_effect = OSError("timed out")
+        self.assertFalse(wifi.poll())
         wifi.server.accept.side_effect = OSError(9)
         with self.assertRaises(OSError):
             wifi.poll()
@@ -202,7 +204,7 @@ class UplinkTests(unittest.TestCase):
              patch("services.uplink.create_verified_transport") as tls, \
              patch("builtins.print"):
             portal_worker(clock, {"apName": "BlueGuard-test", "apPassword": "secret123"},
-                          lambda: clock.now >= 290, None, portal)
+                          lambda: clock.now >= 1040, None, portal)
         self.assertIs(portal.wifi, wifi)
         self.assertEqual(portal.revision, 1)
         wifi.close_listener.assert_called_once()
@@ -292,6 +294,37 @@ class UplinkTests(unittest.TestCase):
         portal = PortalState()
         with patch("services.uplink.WifiSetup", return_value=wifi), patch("builtins.print"):
             portal_worker(clock, {"apName":"test","apPassword":"secret123"},
-                          lambda: clock.now >= 250, None, portal)
+                          lambda: clock.now >= 1000, None, portal)
         self.assertIs(portal.wifi, wifi)
         wifi.close_listener.assert_called_once()
+
+
+    def test_main_bootstrap_prepares_ap_before_workers(self):
+        from services.uplink import prepare_portal, PortalState
+        from unittest.mock import Mock, patch
+        portal = PortalState()
+        wifi = Mock()
+        def opened():
+            self.assertIs(portal.wifi, wifi)
+            self.assertTrue(portal.radio_lock.locked())
+        wifi.open.side_effect = opened
+        with patch("services.uplink.WifiSetup", return_value=wifi):
+            prepare_portal({"apName":"test","apPassword":"secret123"}, None, portal)
+        self.assertIs(portal.wifi, wifi)
+        self.assertIs(wifi.radio_lock, portal.radio_lock)
+        wifi.open.assert_called_once()
+
+    def test_init_failure_backoff_and_safe_diagnostics(self):
+        from services.uplink import portal_worker, PortalState
+        from unittest.mock import Mock, patch
+        clock = Mock()
+        clock.ticks_ms.return_value = 0
+        with patch("services.uplink.WifiSetup", side_effect=OSError("Wifi Not Started")), \
+             patch("builtins.print") as output:
+            attempts = iter((False, False, False, True))
+            portal_worker(clock, {"apName":"test","apPassword":"secret123"},
+                          lambda: next(attempts), None, PortalState())
+        self.assertEqual([c.args[0] for c in clock.sleep_ms.call_args_list], [1000, 2000, 4000])
+        self.assertIn("WIFI_INIT", output.call_args.args)
+        self.assertIn("Wifi Not Started", output.call_args.args)
+        self.assertNotIn("secret123", str(output.call_args_list))

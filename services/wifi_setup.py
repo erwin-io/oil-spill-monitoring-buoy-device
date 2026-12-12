@@ -164,16 +164,21 @@ class WifiSetup:
         self.server_ip = None
         self.ap_configured = False
         self.control = None
+        self.radio_lock = None
+        self.stage = "AP_INIT"
         self.token = "".join("%02x" % b for b in os.urandom(16))
 
     def open(self):
         import socket
+        self.stage = "AP_ACTIVE_CHECK"
         if not valid_ap_password(self.password):
             raise ValueError("Protected AP password required")
         if not self.ap.active() or not self.ap_configured:
             self.close_listener()
             self.ap_configured = False
+            self.stage = "AP_ACTIVATE"
             self.ap.active(True)
+            self.stage = "AP_CONFIGURE"
             try:
                 try:
                     self.ap.config(ssid=self.name, key=self.password, security=3)
@@ -185,21 +190,26 @@ class WifiSetup:
                 raise
             self.ap_configured = True
             print("BlueGuard protected AP started:", self.name)
+        self.stage = "AP_IP"
         ip = self.ap.ifconfig()[0]
         if self.server is not None and self.server_ip == ip:
             return
         self.close_listener()
         if not ip or ip == "0.0.0.0":
             raise OSError("AP address not ready")
+        self.stage = "AP_SOCKET_CREATE"
         server = socket.socket()
         try:
             try:
                 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             except (AttributeError, OSError):
                 pass
+            self.stage = "AP_SOCKET_BIND"
             server.bind((ip, 80))
+            self.stage = "AP_SOCKET_LISTEN"
             server.listen(4)
-            server.settimeout(0.05)
+            self.stage = "AP_SOCKET_TIMEOUT"
+            server.settimeout(0.1)
             self.server = server
             self.server_ip = ip
         except Exception:
@@ -236,8 +246,14 @@ class WifiSetup:
         self.password = password
         self.pending_password = None
         self.token = "".join("%02x" % b for b in os.urandom(16))
-        self.close()
-        self.open()
+        lock = getattr(self, "radio_lock", None)
+        if lock is None:
+            self.close()
+            self.open()
+        else:
+            with lock:
+                self.close()
+                self.open()
 
     def poll(self):
         if self.server is None:
@@ -246,7 +262,7 @@ class WifiSetup:
             client, _ = self.server.accept()
         except OSError as exc:
             # EAGAIN / EWOULDBLOCK / ETIMEDOUT on MicroPython ports.
-            if exc.args and exc.args[0] in (11, 35, 110, 116):
+            if exc.args and exc.args[0] in (11, 35, 110, 116, "timed out", "timeout", "ETIMEDOUT", "EAGAIN"):
                 return False
             raise
         changed = False

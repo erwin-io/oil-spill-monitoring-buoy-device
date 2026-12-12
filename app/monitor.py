@@ -270,14 +270,18 @@ class NetworkRuntime:
         self.started = True
         try:
             import _thread
-            from services.uplink import worker, portal_worker, PortalState
+            from services.uplink import worker, portal_worker, PortalState, prepare_portal
             self.portal = PortalState()
+            import gc
+            gc.collect()
+            prepare_portal(self.settings, self.control, self.portal)
             _thread.start_new_thread(portal_worker, (self.clock, self.settings,
                                                    lambda: self.stopped, self.control, self.portal))
         except Exception:
             self.status["phase"] = "AP_WORKER_START_FAILED"
             print("AP worker unavailable; local monitoring continues")
-            return
+            if self.portal is None or self.portal.wifi is None:
+                return
         try:
             _thread.start_new_thread(worker, (self.clock, self.queue, self.settings,
                                              lambda: self.stopped, self.update, self.portal))

@@ -1,5 +1,6 @@
 """Independent AP server and cloud uplink workers; main thread owns hardware."""
 import json
+import _thread
 from drivers.a7670c_ppp import open_board_cellular
 from services.device_identity import load_identity
 from services.verified_https import load_cloud_profile, create_verified_transport
@@ -50,7 +51,15 @@ def network_status(wifi, route=None, phase="IDLE"):
 def error_details(stage, exc):
     # Never print exception messages or Wi-Fi credentials.
     errno = exc.args[0] if exc.args and type(exc.args[0]) is int else None
-    print("Network error:", stage, type(exc).__name__, "errno:", errno)
+    # ESP32 WLAN sometimes raises an OSError with a textual driver reason.
+    # Only print known, credential-free reasons; never print arbitrary input.
+    reason = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+    known = ("Wifi Not Init", "Wifi Not Initialized", "Wifi Not Started",
+             "Wifi Invalid Mode", "Wifi Internal Error", "Wifi Invalid Arg",
+             "Wifi Invalid Interface", "Wifi Timeout", "AP address not ready",
+             "timed out", "ETIMEDOUT", "EAGAIN")
+    detail = reason if reason in known else ("text error" if reason else "")
+    print("Network error:", stage, type(exc).__name__, "errno:", errno, detail)
 
 
 class PortalState:
@@ -58,22 +67,47 @@ class PortalState:
     def __init__(self):
         self.wifi = None
         self.revision = 0
+        # Serialize only shared radio configuration. Never hold across HTTP,
+        # TLS, NTP, PPP or optical operations.
+        self.radio_lock = _thread.allocate_lock()
+
+
+def prepare_portal(settings, control, portal):
+    """Bootstrap Wi-Fi on the main thread before starting background tasks."""
+    try:
+        wifi = WifiSetup(settings["apName"], settings["apPassword"])
+        wifi.control = control
+        wifi.radio_lock = portal.radio_lock
+    except Exception as exc:
+        error_details("WIFI_BOOT_INIT", exc)
+        return
+    portal.wifi = wifi
+    try:
+        with portal.radio_lock:
+            wifi.open()
+    except Exception as exc:
+        error_details(getattr(wifi, "stage", "AP_BOOT_OPEN"), exc)
 
 
 def portal_worker(clock, settings, should_stop, control, portal):
-    wifi = None
+    wifi = portal.wifi
     requests = 0
     last_report = clock.ticks_ms()
     worst_ms = 0
+    retry_ms = 1000
     try:
         while not should_stop():
+            stage = "WIFI_INIT"
             try:
                 if wifi is None:
                     wifi = WifiSetup(settings["apName"], settings["apPassword"])
                     wifi.control = control
-                # The AP is configured before the cloud thread can use STA.
-                wifi.open()
+                    wifi.radio_lock = portal.radio_lock
+                stage = "AP_OPEN"
+                with portal.radio_lock:
+                    wifi.open()
                 portal.wifi = wifi
+                stage = "AP_HTTP_ACCEPT"
                 started = clock.ticks_ms()
                 if wifi.poll():
                     portal.revision += 1
@@ -86,9 +120,14 @@ def portal_worker(clock, settings, should_stop, control, portal):
                     print("AP service: polls=%d max_poll_ms=%d free_heap_bytes=%d" %
                           (requests, worst_ms, free))
                     requests, worst_ms, last_report = 0, 0, clock.ticks_ms()
+                retry_ms = 1000
                 clock.sleep_ms(20)
             except Exception as exc:
-                error_details("AP_PORTAL", exc)
+                if stage == "AP_OPEN" and wifi is not None:
+                    detail = getattr(wifi, "stage", None)
+                    if isinstance(detail, str):
+                        stage = detail
+                error_details(stage, exc)
                 if wifi is not None:
                     try:
                         wifi.close_listener()
@@ -98,11 +137,13 @@ def portal_worker(clock, settings, should_stop, control, portal):
                     # The failed security setup leaves the AP inactive; retry
                     # it separately while the uplink owns STA.
                     portal.wifi = wifi
-                clock.sleep_ms(250)
+                clock.sleep_ms(retry_ms)
+                retry_ms = min(15000, retry_ms * 2)
     finally:
         if wifi is not None:
             try:
-                wifi.close()
+                with portal.radio_lock:
+                    wifi.close()
             except Exception as exc:
                 error_details("AP_CLOSE", exc)
 
@@ -153,8 +194,9 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
         while not should_stop():
             stage = "STA_LINK_CHECK"
             try:
-                if not wifi.sta.active():
-                    wifi.sta.active(True)
+                with portal.radio_lock:
+                    if not wifi.sta.active():
+                        wifi.sta.active(True)
                 revision = portal.revision
                 changed = revision != seen_revision
                 if changed:
@@ -165,11 +207,12 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                     if saved and (not wifi.sta.isconnected() or revision != 0 and changed):
                         stage = "STA_CONNECT"
                         try:
-                            try:
-                                wifi.sta.disconnect()
-                            except OSError:
-                                pass
-                            wifi.sta.connect(*saved)
+                            with portal.radio_lock:
+                                try:
+                                    wifi.sta.disconnect()
+                                except OSError:
+                                    pass
+                                wifi.sta.connect(*saved)
                         except Exception as exc:
                             error_details(stage, exc)
                             report(route if route == "LTE" else None, "STA_RETRY")
@@ -253,7 +296,8 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
     finally:
         release_cellular()
         try:
-            wifi.sta.active(False)
+            with portal.radio_lock:
+                wifi.sta.active(False)
         except Exception as exc:
             error_details("STA_STOP", exc)
         report(phase="STOPPED")

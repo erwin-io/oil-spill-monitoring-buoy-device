@@ -148,11 +148,13 @@ class FirstBootTests(unittest.TestCase):
         clock = Mock()
         settings = {"uploadEnabled": False}
         with patch.object(monitor, "MeasurementQueue") as queue, \
-             patch("_thread.start_new_thread") as start:
+             patch("_thread.start_new_thread") as start, \
+             patch("services.uplink.prepare_portal") as prepare:
             runtime = monitor.NetworkRuntime(settings, clock)
             runtime.start()
             runtime.start()
             self.assertEqual(start.call_count, 2)
+            prepare.assert_called_once_with(settings, None, runtime.portal)
             portal_args = start.call_args_list[0].args[1]
             args = start.call_args_list[1].args[1]
             self.assertIs(portal_args[4], args[5])
