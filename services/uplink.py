@@ -56,7 +56,7 @@ def error_details(stage, exc):
     reason = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
     known = ("Wifi Not Init", "Wifi Not Initialized", "Wifi Not Started",
              "Wifi Invalid Mode", "Wifi Internal Error", "Wifi Invalid Arg",
-             "Wifi Invalid Interface", "Wifi Timeout", "AP address not ready",
+             "Wifi Invalid Interface", "Wifi Timeout", "WiFi Out of Memory", "AP address not ready",
              "timed out", "ETIMEDOUT", "EAGAIN")
     detail = reason if reason in known else ("text error" if reason else "")
     print("Network error:", stage, type(exc).__name__, "errno:", errno, detail)

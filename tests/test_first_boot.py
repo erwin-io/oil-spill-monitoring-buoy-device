@@ -262,3 +262,44 @@ class FirstBootTests(unittest.TestCase):
         result = {"candidateLabel": "PETROLEUM_OIL", "modelScore": .9}
         self.assertFalse(monitor.publish_live_result(result, {"measurementId": "x"}, queue, messages.append))
         self.assertIn("Local record: NOT SAVED", messages[-1])
+
+
+    def test_early_wifi_reservation_constructs_both_without_activation(self):
+        import main
+        import sys
+        from unittest.mock import Mock, call
+        fake = Mock()
+        fake.AP_IF, fake.STA_IF = 1, 0
+        ap, sta = Mock(), Mock()
+        fake.WLAN.side_effect = [ap, sta]
+        with patch.dict(sys.modules, {"network": fake}), patch("builtins.print"):
+            self.assertTrue(main.reserve_native_wifi())
+        self.assertEqual(fake.WLAN.call_args_list, [call(1), call(0)])
+        ap.active.assert_not_called()
+        sta.active.assert_not_called()
+        sta.connect.assert_not_called()
+
+    def test_native_wifi_oom_has_explicit_diagnostic(self):
+        import main
+        import sys
+        from unittest.mock import Mock
+        fake = Mock()
+        fake.WLAN.side_effect = OSError("WiFi Out of Memory")
+        with patch.dict(sys.modules, {"network": fake}), patch("builtins.print") as output:
+            self.assertFalse(main.reserve_native_wifi())
+        self.assertIn("WiFi Out of Memory", str(output.call_args_list))
+
+    def test_device_reserves_wifi_before_loading_settings_even_on_failure(self):
+        import main
+        order = []
+        def reserve():
+            order.append("wifi")
+            return False
+        def settings():
+            order.append("settings")
+            return None
+        with patch.object(main, "reserve_native_wifi", side_effect=reserve), \
+             patch.object(monitor, "startup_settings", side_effect=settings), \
+             patch("builtins.print"):
+            main.run_device()
+        self.assertEqual(order, ["wifi", "settings"])
