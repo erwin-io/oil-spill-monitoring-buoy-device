@@ -155,3 +155,43 @@ class TLSTests(unittest.TestCase):
             VerifiedHttpsTransport("api.example.com",b"x"*200,net,tls).request(
                 "POST","/api/v1/device/optical-measurements",{}, {})
         self.assertIn("TLS_HANDSHAKE OSError errno=-123", str(exc.exception))
+
+class ModemRecoveryTests(unittest.TestCase):
+    def test_command_mode_recovers_after_soft_reset(self):
+        class DataUART(UART):
+            def __init__(self):
+                super().__init__({"AT":b"OK\r\n","ATH":b"OK\r\n"})
+                self.data_mode=True
+            def write(self, raw):
+                if raw==b"+++":
+                    self.calls.append("+++")
+                    self.data_mode=False
+                    return len(raw)
+                if self.data_mode:
+                    self.calls.append(raw.decode().strip())
+                    return len(raw)
+                return super().write(raw)
+        uart=DataUART()
+        clock=Clock()
+        modem=A7670CPPP(uart,clock,PPP)
+        modem.command_mode(ATLineTerminal(uart,clock))
+        self.assertEqual(uart.calls,["AT","+++","AT","ATH"])
+        self.assertGreaterEqual(clock.ms,4700)
+
+    def test_ppp_without_active_method(self):
+        class ModernPPP:
+            def __init__(self,uart): self.up=False
+            def connect(self): self.up=True
+            def isconnected(self): return self.up
+            def disconnect(self): self.up=False
+        uart=UART({"AT":b"OK\r\n","ATE0":b"OK\r\n",
+                   "AT+CPIN?":b"+CPIN: READY\r\nOK\r\n",
+                   "AT+CEREG?":b"+CEREG: 0,1\r\nOK\r\n",
+                   "AT+CSQ":b"+CSQ: 99,99\r\nOK\r\n",
+                   'AT+CGDCONT=1,"IP","internet"':b"OK\r\n",
+                   "ATD*99***1#":b"CONNECT\r\n"})
+        modem=A7670CPPP(uart,Clock(),ModernPPP)
+        self.assertTrue(modem.connect("internet"))
+        self.assertIsNone(modem.signal_dbm)
+        modem.disconnect()
+        self.assertIsNone(modem.ppp)

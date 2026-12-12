@@ -61,7 +61,7 @@ class ATLineTerminal:
                 continue
             if line==terminal or (terminal=="CONNECT" and line.startswith("CONNECT ")):
                 return answer
-            if line=="ERROR" or line.startswith("+CME ERROR:") or line.startswith("+CMS ERROR:"):
+            if line=="ERROR" or (terminal=="CONNECT" and line in ("NO CARRIER","BUSY","NO DIALTONE")) or line.startswith("+CME ERROR:") or line.startswith("+CMS ERROR:"):
                 raise CellularError("Modem rejected AT command")
             if line=="OK" and terminal=="CONNECT":
                 # Some modems output OK before CONNECT. Continue waiting.
@@ -84,6 +84,26 @@ class A7670CPPP:
         self.signal_dbm=None
         self.status="NOT_CONNECTED"
 
+    def command_mode(self, at):
+        """Recover an orphaned modem data session after PPP/ESP32 reset."""
+        try:
+            at.command("AT", timeout_ms=2500)
+            return
+        except CellularError:
+            pass
+        # No PPP object owns UART at this point. Guard times surround +++.
+        self.clock.sleep_ms(1100)
+        if self.uart.write(b"+++") != 3:
+            raise CellularError("Modem escape write failed")
+        self.clock.sleep_ms(1100)
+        # Probe command mode rather than assume an escape succeeded.
+        at.command("AT", timeout_ms=5000)
+        try:
+            at.command("ATH", timeout_ms=5000)
+        except CellularError:
+            # Some modems already ended the data session; require AT again.
+            at.command("AT", timeout_ms=2500)
+
     def connect(self, apn, register_timeout_ms=45000, ppp_timeout_ms=60000):
         from services.provisioning import validate_settings
         validate_settings({"label":"BlueGuard","apn":apn})
@@ -91,7 +111,8 @@ class A7670CPPP:
             return True
         at=ATLineTerminal(self.uart,self.clock)
         self.status="PROBING"
-        at.command("AT")
+        self.signal_dbm=None
+        self.command_mode(at)
         at.command("ATE0")
         if _sim_status(at.command("AT+CPIN?"))!="READY":
             self.status="SIM_UNAVAILABLE"
@@ -115,7 +136,9 @@ class A7670CPPP:
         self.status="DIALING"
         at.command("ATD*99***1#",timeout_ms=30000,terminal="CONNECT")
         self.ppp=self.ppp_factory(self.uart)
-        self.ppp.active(True)
+        # Current MicroPython PPP.connect owns activation; older ports may expose active().
+        if hasattr(self.ppp, "active"):
+            self.ppp.active(True)
         self.ppp.connect()
         start=self.clock.ticks_ms()
         while not self.ppp.isconnected():
@@ -133,7 +156,8 @@ class A7670CPPP:
             except Exception:
                 pass
             try:
-                self.ppp.active(False)
+                if hasattr(self.ppp, "active"):
+                    self.ppp.active(False)
             except Exception:
                 pass
         self.ppp=None

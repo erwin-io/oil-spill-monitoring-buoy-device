@@ -5,7 +5,7 @@ import gc
 
 
 def open_board_cellular(clock):
-    # LTE code is not needed in memory while STA is connected.
+    # Import only when the uplink needs to connect the modem.
     from drivers.a7670c_ppp import open_board_cellular as open_cellular
     return open_cellular(clock)
 from services.device_identity import load_identity
@@ -49,14 +49,16 @@ def upload_memory_ready(wifi):
     return not hasattr(gc, "mem_free") or gc.mem_free() >= 24576
 
 
-def network_status(wifi, route=None, phase="IDLE"):
+def network_status(wifi, route=None, phase="IDLE", sta=None, cellular=None):
     """Actual interface state, not internet or cloud reachability."""
     result = {"route": route or "OFFLINE", "phase": phase,
               "ap": {"active": None, "portalReady": None, "ip": None},
-              "sta": {"active": None, "connected": None, "ip": None}}
-    if wifi is None:
-        return result
-    for name, interface in (("ap", wifi.ap), ("sta", wifi.sta)):
+              "sta": {"active": None, "connected": None, "ip": None},
+              "lte": cellular or {"state": "NOT_CONNECTED", "signalStrengthDbm": None, "ip": None}}
+    for name, interface in (("ap", wifi.ap if wifi is not None else None),
+                            ("sta", sta if sta is not None else (wifi.sta if wifi is not None else None))):
+        if interface is None:
+            continue
         state = result[name]
         try:
             state["active"] = bool(interface.active())
@@ -208,38 +210,48 @@ class TimeSync:
             self.last_attempt = self.clock.ticks_ms()
 
 
+def open_sta():
+    import network
+    return network.WLAN(network.STA_IF)
+
+
 def worker(clock, queue, settings, should_stop, on_status, portal):
-    """STA/LTE, NTP and TLS only. No AP server work or AP teardown here."""
+    """LTE-first; STA fallback only, AP maintenance independent of uplink."""
+    from config import (WIFI_STA_FALLBACK, LTE_REGISTRATION_TIMEOUT_MS,
+                        LTE_PPP_TIMEOUT_MS, LTE_RETRY_INITIAL_MS,
+                        LTE_RETRY_MAX_MS, LTE_WIFI_RECHECK_MS)
     wifi = None
+    sta = None
+    cellular = None
+    lte_state = "NOT_CONNECTED"
+    signal_dbm = None
     last_status = None
-    def report(route=None, phase="IDLE"):
+    route = None
+    last_sta = last_upload = last_lte = None
+    seen_revision = -1
+    saved = None
+    upload_delay = retry_delay = 5000
+    lte_delay = LTE_RETRY_INITIAL_MS
+    time_sync = TimeSync(clock)
+
+    def due(last, interval):
+        return last is None or clock.ticks_diff(clock.ticks_ms(), last) >= interval
+
+    def report(phase="IDLE"):
         nonlocal last_status
-        status = network_status(wifi, route, phase)
+        ip = None
+        if route == "LTE" and cellular is not None:
+            try:
+                ip = cellular.ppp.ifconfig()[0]
+            except Exception:
+                pass
+        status = network_status(wifi, route, phase, sta,
+                                {"state": lte_state, "signalStrengthDbm": signal_dbm, "ip": ip})
         if status != last_status:
             last_status = status
             if on_status is not None:
                 on_status(status)
             print("Network status:", json.dumps(status))
-
-    while portal.wifi is None and not should_stop():
-        clock.sleep_ms(100)
-    if should_stop():
-        return
-    wifi = portal.wifi
-    report(phase="STARTING")
-    cellular = None
-    route = None
-    last_sta = last_upload = None
-    seen_revision = -1
-    saved = None
-    upload_delay = 5000
-    retry_delay = 5000
-    lte_attempted = False
-    offline_since = clock.ticks_ms()
-    time_sync = TimeSync(clock)
-
-    def due(last, interval):
-        return last is None or clock.ticks_diff(clock.ticks_ms(), last) >= interval
 
     def release_cellular():
         nonlocal cellular
@@ -250,66 +262,116 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                 error_details("LTE_DISCONNECT", exc)
             cellular = None
 
+    def disable_sta():
+        if sta is not None:
+            with portal.radio_lock:
+                if sta.active():
+                    sta.active(False)
+
+    report("STARTING")
     try:
         while not should_stop():
-            stage = "STA_LINK_CHECK"
+            stage = "LINK_CHECK"
             try:
-                with portal.radio_lock:
-                    if not wifi.sta.active():
-                        wifi.sta.active(True)
+                # The AP constructor/listener may fail or not have started yet.
+                # LTE does not wait for it. STA is optional and independently acquired.
+                wifi = portal.wifi
+                if sta is None:
+                    try:
+                        with portal.radio_lock:
+                            sta = wifi.sta if wifi is not None else open_sta()
+                    except Exception as exc:
+                        error_details("STA_INIT", exc)
                 revision = portal.revision
                 changed = revision != seen_revision
                 if changed:
-                    saved = load_wifi()
+                    try:
+                        saved = load_wifi() if WIFI_STA_FALLBACK else None
+                    except Exception as exc:
+                        saved = None
+                        error_details("STA_SETTINGS", exc)
                     seen_revision = revision
-                if changed or (not wifi.sta.isconnected() and due(last_sta, 30000)):
-                    last_sta = clock.ticks_ms()
-                    if saved and (not wifi.sta.isconnected() or revision != 0 and changed):
-                        stage = "STA_CONNECT"
-                        try:
-                            with portal.radio_lock:
-                                try:
-                                    wifi.sta.disconnect()
-                                except OSError:
-                                    pass
-                                wifi.sta.connect(*saved)
-                        except Exception as exc:
-                            error_details(stage, exc)
-                            report(route if route == "LTE" else None, "STA_RETRY")
+
                 previous = route
-                if wifi.sta.isconnected():
-                    release_cellular()
-                    route = "WIFI"
-                    lte_attempted = False
-                    offline_since = clock.ticks_ms()
-                elif cellular is not None and cellular.ppp.isconnected():
+                if cellular is not None and cellular.ppp is not None and cellular.ppp.isconnected():
                     route = "LTE"
+                    lte_state = "PPP_CONNECTED"
+                    # Do not enable STA while PPP owns the default route.
+                    disable_sta()
                 else:
                     if cellular is not None:
                         release_cellular()
-                        lte_attempted = False
-                        offline_since = clock.ticks_ms()
-                    if previous == "WIFI":
-                        offline_since = clock.ticks_ms()
-                    route = None
-                    if not lte_attempted and (not saved or due(offline_since, 30000)):
-                        lte_attempted = True
-                        report(phase="LTE_CONNECTING")
+                        lte_state = "LINK_LOST"
+                        last_lte = None
+                    wifi_up = False
+                    if sta is not None and WIFI_STA_FALLBACK and saved:
                         try:
+                            wifi_up = sta.active() and sta.isconnected()
+                        except Exception:
+                            pass
+                    route = "WIFI" if wifi_up else None
+                    interval = max(lte_delay, LTE_WIFI_RECHECK_MS) if wifi_up and last_lte is not None else lte_delay
+                    if due(last_lte, interval):
+                        stage = "LTE_CONNECT"
+                        route = None
+                        time_sync.tick(None)
+                        # Never dial PPP with an active STA route. If no WLAN handle
+                        # exists (AP/WLAN init failed), LTE may still operate.
+                        try:
+                            disable_sta()
+                            lte_state = "CONNECTING"
+                            signal_dbm = None
+                            report("LTE_CONNECTING")
                             cellular = open_board_cellular(clock)
-                            cellular.connect(settings["apn"], register_timeout_ms=15000,
-                                             ppp_timeout_ms=15000)
+                            cellular.connect(settings["apn"],
+                                             register_timeout_ms=LTE_REGISTRATION_TIMEOUT_MS,
+                                             ppp_timeout_ms=LTE_PPP_TIMEOUT_MS)
+                            if not cellular.ppp.isconnected():
+                                raise OSError("PPP link not ready")
+                            signal_dbm = cellular.signal_dbm
                             route = "LTE"
+                            lte_state = "PPP_CONNECTED"
+                            lte_delay = LTE_RETRY_INITIAL_MS
                         except Exception as exc:
+                            if cellular is not None:
+                                signal_dbm = cellular.signal_dbm
+                                lte_state = cellular.status
+                            else:
+                                lte_state = "MODEM_UNAVAILABLE"
                             error_details("LTE_CONNECT", exc)
                             release_cellular()
+                            lte_delay = min(LTE_RETRY_MAX_MS, lte_delay * 2) if last_lte is not None else LTE_RETRY_INITIAL_MS
+                            last_sta = None
+                        finally:
+                            last_lte = clock.ticks_ms()
+
+                    if route != "LTE" and sta is not None and WIFI_STA_FALLBACK and saved:
+                        stage = "STA_FALLBACK"
+                        with portal.radio_lock:
+                            if not sta.active():
+                                sta.active(True)
+                            if (changed and revision != 0) or (not sta.isconnected() and due(last_sta, 30000)):
+                                last_sta = clock.ticks_ms()
+                                try:
+                                    sta.disconnect()
+                                except OSError:
+                                    pass
+                                sta.connect(*saved)
+                        route = "WIFI" if sta.isconnected() else None
+                    elif route != "LTE":
+                        route = None
+                        disable_sta()
+                if should_stop():
+                    break
                 if previous != route:
                     last_upload = None
                     retry_delay = upload_delay = 5000
-                if route:
-                    report(route, "LINK_UP")
-                    if previous != route:
+                    if route:
                         print("Uplink route:", route)
+                if route:
+                    report("LINK_UP")
+                else:
+                    report("STA_CONNECTING" if saved and WIFI_STA_FALLBACK else "LTE_RETRY_WAIT")
                 time_sync.tick(route)
                 if route:
                     if settings.get("uploadEnabled") is True and due(last_upload, upload_delay):
@@ -337,11 +399,11 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                                 response = send_pending(queue, pending, identity, transport)
                                 status = response.get("status")
                                 if status in (200, 201):
-                                    print("Cloud upload accepted:", status)
+                                    print("Cloud upload accepted:", status, "via", route)
                                     retry_delay = 5000
                                     upload_delay = 1000
                                 else:
-                                    print("Upload retained; HTTP status:", status)
+                                    print("Upload retained; HTTP status:", status, "via", route)
                                     upload_delay = retry_delay
                                     retry_delay = min(60000, retry_delay * 2)
                                     if status == 429:
@@ -356,21 +418,23 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                             pending = identity = profile = transport = response = None
                             gc.collect()
                             last_upload = clock.ticks_ms()
-                else:
-                    report(phase="STA_CONNECTING" if saved else "WIFI_SETUP")
             except Exception as exc:
                 error_details(stage, exc)
                 release_cellular()
                 route = None
+                lte_state = "LINK_ERROR"
+                last_lte = clock.ticks_ms()
                 time_sync.tick(None)
-                report(phase="RETRY")
+                report("RETRY")
                 clock.sleep_ms(1000)
             clock.sleep_ms(250)
     finally:
         release_cellular()
+        route = None
+        lte_state = "NOT_CONNECTED"
+        signal_dbm = None
         try:
-            with portal.radio_lock:
-                wifi.sta.active(False)
+            disable_sta()
         except Exception as exc:
             error_details("STA_STOP", exc)
-        report(phase="STOPPED")
+        report("STOPPED")

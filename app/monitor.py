@@ -233,6 +233,7 @@ def format_live_result(status, measurement_id, saved):
     """Readable oil-check status, with separate diagnostic signal and score."""
     net = status.get("network", {})
     ap, sta = net.get("ap", {}), net.get("sta", {})
+    lte = net.get("lte", {})
     def on_off(value):
         return "ON" if value is True else ("OFF" if value is False else "UNKNOWN")
     def connected(value):
@@ -248,6 +249,9 @@ def format_live_result(status, measurement_id, saved):
         (net.get("route", "UNKNOWN"), on_off(ap.get("active")),
          on_off(sta.get("active")), connected(sta.get("connected"))),
         "AP IP: %s | STA IP: %s" % (ap.get("ip") or "-", sta.get("ip") or "-"),
+        "LTE: %s | IP: %s | Last measured RSSI: %s" %
+        (lte.get("state", "UNKNOWN"), lte.get("ip") or "-",
+         str(lte["signalStrengthDbm"]) + " dBm" if lte.get("signalStrengthDbm") is not None else "N/A"),
         "Cloud upload: " + ("ENABLED" if status.get("uploadEnabled") else "DISABLED"),
         "Local record: " + ("PENDING" if saved is None else ("SAVED" if saved else "NOT SAVED")),
         "Measurement ID: " + measurement_id,
@@ -298,8 +302,9 @@ class NetworkRuntime:
         except Exception:
             self.status["phase"] = "AP_WORKER_START_FAILED"
             print("AP worker unavailable; local monitoring continues")
-            if self.portal is None or self.portal.wifi is None:
+            if self.portal is None:
                 return
+            # A failed AP worker does not prevent LTE startup.
         try:
             print("BlueGuard boot: scheduling uplink worker")
             _thread.start_new_thread(worker, (self.clock, self.queue, self.settings,

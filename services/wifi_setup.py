@@ -125,7 +125,7 @@ def page_parts(control, token, default_password=False, notice=None):
     if default_password:
         yield '<p><small>Factory AP password in use. Anyone nearby who knows it can access device controls. Change it when convenient.</small></p>'
     yield operation_panel(control, token)
-    wifi_section = ('<section id="wifi"><h2>Wi-Fi (STA)</h2><form method="post" action="/">' + hidden +
+    wifi_section = ('<section id="wifi"><h2>Wi-Fi backup (STA)</h2><p>LTE is the primary cloud connection. Saved Wi-Fi is used when LTE is unavailable.</p><form method="post" action="/">' + hidden +
                     '<label>Wi-Fi name<input name="ssid" required maxlength="32"></label>' +
                     password_field("Wi-Fi password", "password", 'maxlength="63" autocomplete="off"') +
                     '<button>Save Wi-Fi</button></form></section>')
