@@ -53,8 +53,6 @@ def validate_ap_change(fields, current):
         raise ValueError("Use 8–63 printable ASCII characters")
     if password != fields.get("repeat"):
         raise ValueError("New passwords do not match")
-    if password == DEFAULT_AP_PASSWORD or password == current:
-        raise ValueError("Choose a different, non-default password")
     return password
 
 
@@ -90,15 +88,32 @@ def escape(value):
     return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;")
 
 
+def password_field(label, name, attributes=""):
+    # All fields use unique, static names. No password values in HTML.
+    return ('<label for="' + name + '">' + label + '</label><div class="password-row">'
+            '<input id="' + name + '" name="' + name + '" type="password" ' + attributes +
+            '><button type="button" class="visibility" aria-controls="' + name +
+            '" aria-pressed="false" onclick="togglePassword(this)">Show</button></div>')
+
+
 def page(control, token, default_password=False):
     hidden = '<input type="hidden" name="token" value="' + token + '">'
-    html = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>BlueGuard</title><style>body{font:16px sans-serif;max-width:620px;margin:24px auto;padding:12px;color:#123345}section{border:1px solid #bacbd2;border-radius:10px;padding:14px;margin:12px 0}input,select,button{box-sizing:border-box;width:100%;padding:10px;margin:5px 0}button{background:#075b78;color:white;border:0;border-radius:6px}small{display:block}pre{white-space:pre-wrap}</style><h1>BlueGuard Buoy</h1>'
-    html += '<section><h2>Access point (AP) password</h2><p>Change the password for connecting directly to BlueGuard. This does not change your router Wi-Fi password. Reconnect using the new password after saving.</p><form method="post" action="/ap-password">' + hidden + '<label>Current AP password<input name="current" type="password" required maxlength="63" autocomplete="current-password"></label><label>New AP password<input name="new" type="password" required minlength="8" maxlength="63" autocomplete="new-password"></label><label>Confirm new password<input name="repeat" type="password" required minlength="8" maxlength="63" autocomplete="new-password"></label><small>Use a unique password of at least 12 characters if possible.</small><button>Save AP password</button></form></section>'
+    html = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>BlueGuard</title><style>body{font:16px sans-serif;max-width:620px;margin:24px auto;padding:12px;color:#123345}section{border:1px solid #bacbd2;border-radius:10px;padding:14px;margin:12px 0}input,select,button{box-sizing:border-box;width:100%;padding:10px;margin:5px 0}button{background:#075b78;color:white;border:0;border-radius:6px}small{display:block}pre{white-space:pre-wrap}.password-row{display:flex;align-items:center;gap:8px}.password-row input{flex:1;min-width:0}.password-row button{width:auto;flex:none;min-width:64px;background:#e5edf0;color:#123345;border:1px solid #bacbd2}button{cursor:pointer}a{color:#075b78}</style><script>function togglePassword(b){var f=document.getElementById(b.getAttribute("aria-controls"));var show=f.type==="password";f.type=show?"text":"password";b.textContent=show?"Hide":"Show";b.setAttribute("aria-pressed",show?"true":"false");}</script><h1>BlueGuard Buoy</h1><p>Device configuration</p><nav><a href="#wifi">Wi-Fi (STA)</a> | <a href="#ap">AP password</a></nav>'
+    wifi_section = ('<section id="wifi"><h2>Wi-Fi (STA)</h2><form method="post" action="/">' + hidden +
+                    '<label>Wi-Fi name<input name="ssid" required maxlength="32"></label>' +
+                    password_field("Wi-Fi password", "password", 'maxlength="63" autocomplete="off"') +
+                    '<button>Save Wi-Fi</button></form></section>')
+    ap_section = ('<section id="ap"><h2>Access point (AP) password</h2><p>Optional: change the password used to connect directly to BlueGuard.</p>'
+                  '<form method="post" action="/ap-password">' + hidden +
+                  password_field("Current AP password", "current", 'required maxlength="63" autocomplete="current-password"') +
+                  password_field("New AP password", "new", 'required minlength="8" maxlength="63" autocomplete="new-password"') +
+                  password_field("Confirm new password", "repeat", 'required minlength="8" maxlength="63" autocomplete="new-password"') +
+                  '<small>8–63 characters. You may keep your current password. A unique password is recommended.</small>'
+                  '<button>Save AP password</button></form></section>')
     if default_password:
-        return (html + '<p>The factory AP password is public. Change it before using STA setup or maintenance controls.</p>').encode()
-    html += '<section><h2>Wi-Fi (STA)</h2><form method="post" action="/">' + hidden + '<label>Wi-Fi name<input name="ssid" required maxlength="32"></label><label>Password<input name="password" type="password" maxlength="63"></label><button>Save Wi-Fi</button></form></section>'
+        html += '<p><small>Factory AP password in use. Anyone nearby who knows it can access device controls. Change it when convenient.</small></p>'
     if control is None:
-        return (html + '<p>Serial maintenance session: use Thonny for operations.</p>').encode()
+        return (html + '<p>Serial maintenance session: use Thonny for operations.</p>' + wifi_section + ap_section).encode()
     state = control.snapshot()
     html += '<section><h2>Mode: ' + escape(state["mode"]) + '</h2><p>' + ('Busy / queued' if state["busy"] or state["pending"] else 'Idle') + '</p><pre>' + escape(state["message"]) + '</pre><a href="/">Refresh status</a><small>Refresh to see current progress. Do not resubmit while busy.</small></section>'
     def form(action, title, warning, inputs=""):
@@ -115,7 +130,7 @@ def page(control, token, default_password=False):
             html += form("oil", "Oil training records", "Only use verified fuel-compatible, ignition-safe sampling equipment, primed pump and enclosed UV.", base + water + '<label>Oil type<input name="oil" required maxlength="96"></label><label>Actual preparation / concentration<input name="note" maxlength="96"></label>')
             html += form("empty", "Empty chamber calibration", "Physically disconnect pump with power OFF first. Clean empty chamber, enclosed UV.", base + '<label>Condition<select name="condition"><option>DRY</option><option>DAMP</option></select></label>')
             html += form("flush", "Flush (60 seconds)", "Disconnect UV with power OFF before flush; use rated primed pump, fresh water, separate waste, no fuel hazard.")
-    return html.encode()
+    return (html + wifi_section + ap_section).encode()
 
 
 class WifiSetup:
@@ -245,9 +260,12 @@ class WifiSetup:
                 if lines[0].startswith(b"POST /ap-password "):
                     try:
                         password = validate_ap_change(fields, self.password)
-                        save_ap_password(password)
-                        self.pending_password = password
-                        reply = b"AP password saved. Reconnect to BlueGuard with the new password."
+                        if password == self.password:
+                            reply = b"AP password unchanged. No reconnect needed. <a href='/'>Return to configuration</a>"
+                        else:
+                            save_ap_password(password)
+                            self.pending_password = password
+                            reply = b"AP password saved. Reconnect to BlueGuard with the new password."
                     except ValueError as exc:
                         reply = ("Rejected: " + escape(exc) + " <a href='/'>Return</a>").encode()
                     except OSError:
@@ -255,8 +273,6 @@ class WifiSetup:
                     client.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\nContent-Length: " +
                                  str(len(reply)).encode() + b"\r\n\r\n" + reply)
                     return False
-                if self.password == DEFAULT_AP_PASSWORD:
-                    raise ValueError("Change factory AP password first")
                 if lines[0].startswith(b"POST /control "):
                     if self.control is None:
                         raise ValueError("Serial maintenance is exclusive")
