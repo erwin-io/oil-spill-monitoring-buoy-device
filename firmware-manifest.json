@@ -25,6 +25,8 @@
     "services/uplink.py",
     "services/verified_https.py",
     "services/wifi_setup.py",
+    "web/portal.css",
+    "web/portal.js",
     "main.py"
   ]
 }

@@ -96,7 +96,10 @@ def password_field(label, name, attributes=""):
             '" aria-pressed="false" onclick="togglePassword(this)">Show</button></div>')
 
 
-PORTAL_SCRIPT = "<style>#notice{position:fixed;top:12px;left:12px;right:12px;max-width:620px;margin:auto;padding:14px;background:#e5f3e8;color:#173e25;border:1px solid #91b89b;border-radius:10px;z-index:5;box-shadow:0 3px 12px #0002;display:flex;align-items:center;gap:10px}#notice[hidden]{display:none}#notice.error{background:#fce8e6;color:#842323;border-color:#dba3a0}#notice button{width:auto;flex:none;background:transparent;color:inherit;margin:0;padding:5px}#notice-text{flex:1;overflow-wrap:anywhere}button:disabled{opacity:.55;cursor:wait}#operations pre{overflow-wrap:anywhere}</style>\n<script>\n(function(){\nvar submitting=false, refreshing=false, timer, generation=0, reconnect=false;\nfunction notify(message,ok,persistent){\n  var n=document.getElementById(\"notice\");\n  clearTimeout(timer);n.className=ok?\"\":\"error\";n.hidden=false;\n  document.getElementById(\"notice-text\").textContent=message;\n  if(!persistent)timer=setTimeout(function(){n.hidden=true;},ok?4500:7000);\n}\nasync function request(url,options){\n  var c=new AbortController(),t=setTimeout(function(){c.abort();},45000);\n  try{return await fetch(url,Object.assign({cache:\"no-store\",signal:c.signal},options));}\n  finally{clearTimeout(t);}\n}\nasync function refresh(){\n  if(submitting||refreshing||reconnect||document.hidden)return;\n  var old=document.getElementById(\"operations\");if(!old)return;\n  refreshing=true;var g=generation;\n  try{\n    var response=await request(\"/status\");\n    if(!response.ok)throw Error(\"Status unavailable\");\n    var doc=new DOMParser().parseFromString(await response.text(),\"text/html\");\n    var next=doc.getElementById(\"operations\");\n    if(next&&!submitting&&g===generation){\n      if(old.getAttribute(\"data-key\")!==next.getAttribute(\"data-key\"))old.replaceWith(next);\n      else{\n        var msg=old.querySelector(\"#status-message\"),src=next.querySelector(\"#status-message\");\n        if(msg&&src)msg.textContent=src.textContent;\n      }\n    }\n  }catch(e){/* Status polling never resubmits or erases the dashboard. */}\n  finally{refreshing=false;}\n}\ndocument.addEventListener(\"DOMContentLoaded\",function(){\n  document.getElementById(\"notice-close\").addEventListener(\"click\",function(){document.getElementById(\"notice\").hidden=true;clearTimeout(timer);});\n  document.addEventListener(\"click\",function(e){\n    if(e.target.id===\"refresh-status\"){e.preventDefault();if(reconnect){location.replace(\"/\");return;}refresh();}\n  });\n  document.addEventListener(\"submit\",async function(e){\n    var form=e.target;if(form.tagName!==\"FORM\")return;\n    e.preventDefault();if(submitting||reconnect){notify(reconnect?\"Reconnect to BlueGuard and reload the page first.\":\"A request is already being sent.\",false,reconnect);return;}\n    submitting=true;generation++;\n    var btn=form.querySelector('button:not([type=\"button\"])');\n    var original=btn?btn.textContent:\"\";if(btn){btn.disabled=true;btn.textContent=\"Saving...\";}\n    try{\n      var response=await request(form.getAttribute(\"action\"),{method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\",\"Accept\":\"application/json\"},body:new URLSearchParams(new FormData(form)).toString()});\n      var result=await response.json();\n      if(!response.ok||!result.ok){notify(result.message||\"Request rejected.\",false,false);return;}\n      reconnect=!!result.reconnect;\n      notify(result.message,true,reconnect);\n      if(form.getAttribute(\"action\")===\"/control\")form.reset();\n      else form.querySelectorAll(\".password-row\").forEach(function(row){\n        var input=row.querySelector(\"input\"),button=row.querySelector(\"button\");\n        input.value=\"\";input.type=\"password\";button.textContent=\"Show\";button.setAttribute(\"aria-pressed\",\"false\");\n      });\n    }catch(e){notify(\"No confirmation received. Check the device status before retrying; the request may have succeeded.\",false,false);}\n    finally{if(btn){btn.disabled=false;btn.textContent=original;}submitting=false;if(!reconnect)refresh();}\n  });\n  if(document.getElementById(\"notice\").getAttribute(\"data-initial\")===\"yes\"){\n    var n=document.getElementById(\"notice\");notify(document.getElementById(\"notice-text\").textContent,n.className!==\"error\",n.getAttribute(\"data-reconnect\")===\"yes\");\n    reconnect=n.getAttribute(\"data-reconnect\")===\"yes\";\n  }\n  if(location.search)history.replaceState(null,\"\",\"/\");\n  setInterval(refresh,5000);\n});\n})();\n</script>"
+# Static browser assets are kept on flash, not interned in the Python heap.
+ASSETS = {b"/portal.js": ("web/portal.js", "application/javascript"),
+          b"/portal.css": ("web/portal.css", "text/css")}
+
 
 def notice_markup(notice=None):
     if notice is None:
@@ -117,7 +120,7 @@ def page_parts(control, token, default_password=False, notice=None):
     hidden = '<input type="hidden" name="token" value="' + token + '">'
     html = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>BlueGuard</title><style>body{font:16px sans-serif;max-width:620px;margin:24px auto;padding:12px;color:#123345}section{border:1px solid #bacbd2;border-radius:10px;padding:14px;margin:12px 0}input,select,button{box-sizing:border-box;width:100%;padding:10px;margin:5px 0}button{background:#075b78;color:white;border:0;border-radius:6px}small{display:block}pre{white-space:pre-wrap}.password-row{display:flex;align-items:center;gap:8px}.password-row input{flex:1;min-width:0}.password-row button{width:auto;flex:none;min-width:64px;background:#e5edf0;color:#123345;border:1px solid #bacbd2}button{cursor:pointer}a{color:#075b78}</style><script>function togglePassword(b){var f=document.getElementById(b.getAttribute("aria-controls"));var show=f.type==="password";f.type=show?"text":"password";b.textContent=show?"Hide":"Show";b.setAttribute("aria-pressed",show?"true":"false");}</script><h1>BlueGuard Buoy</h1><p>Device configuration</p><nav><a href="#wifi">Wi-Fi (STA)</a> | <a href="#ap">AP password</a></nav>'
     yield html
-    yield PORTAL_SCRIPT
+    yield '<link rel="stylesheet" href="/portal.css"><script defer src="/portal.js"></script>'
     yield notice_markup(notice)
     if default_password:
         yield '<p><small>Factory AP password in use. Anyone nearby who knows it can access device controls. Change it when convenient.</small></p>'
@@ -177,6 +180,7 @@ class WifiSetup:
         self.server_ip = None
         self.ap_configured = False
         self.control = None
+        self.http_busy = False
         self.radio_lock = None
         self.stage = "AP_INIT"
         self.token = "".join("%02x" % b for b in os.urandom(16))
@@ -281,6 +285,7 @@ class WifiSetup:
             if exc.args and exc.args[0] in (11, 35, 110, 116, "timed out", "timeout", "ETIMEDOUT", "EAGAIN"):
                 return False
             raise
+        self.http_busy = True
         changed = False
         wants_json = False
         method = None
@@ -308,6 +313,11 @@ class WifiSetup:
             if len(request) != 3:
                 raise ValueError("Invalid request")
             method, path = request[:2]
+            if method == b"GET" and path in ASSETS:
+                stage = "SEND_ASSET"
+                response_started = True
+                self.respond_asset(client, *ASSETS[path])
+                return False
             if method == b"GET" and path == b"/health":
                 self.respond(client, 200, "text/plain", b"BlueGuard AP HTTP OK")
                 return False
@@ -396,7 +406,8 @@ class WifiSetup:
                     pass
         except Exception as exc:
             # Log only stage/type, never credentials or request data.
-            print("AP HTTP failure:", stage, type(exc).__name__)
+            errno = exc.args[0] if exc.args and type(exc.args[0]) is int else None
+            print("AP HTTP failure:", stage, type(exc).__name__, "errno:", errno)
             if not response_started:
                 try:
                     if method == b"POST":
@@ -410,6 +421,7 @@ class WifiSetup:
                 client.close()
             except OSError:
                 pass
+            self.http_busy = False
             if self.pending_password is not None:
                 # Allow the browser to receive the reconnect notice before disconnecting.
                 import time
@@ -418,13 +430,30 @@ class WifiSetup:
         return changed
 
     def respond_page(self, client, notice=None):
-        # HTTP/1.0 close-delimited response avoids building a second full-size
-        # HTML/UTF-8 buffer just to calculate Content-Length.
-        self.write_all(client, b"HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n")
+        # Explicit chunk framing allows the browser to detect a truncated
+        # response rather than interpreting a partial page as complete.
+        client.settimeout(5)
+        self.write_all(client, b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n")
         for part in page_parts(self.control, self.token,
                                self.password == DEFAULT_AP_PASSWORD, notice):
-            for start in range(0, len(part), 768):
-                self.write_all(client, part[start:start + 768].encode())
+            for start in range(0, len(part), 512):
+                block = part[start:start + 512].encode()
+                self.write_all(client, ("%x\r\n" % len(block)).encode() + block + b"\r\n")
+        self.write_all(client, b"0\r\n\r\n")
+
+    def respond_asset(self, client, filename, content_type):
+        client.settimeout(5)
+        with open(filename, "rb") as asset:
+            size = os.stat(filename)[6]
+            header = ("HTTP/1.1 200 OK\r\nContent-Type: %s; charset=utf-8\r\n"
+                      "Cache-Control: no-store\r\nConnection: close\r\n"
+                      "Content-Length: %d\r\n\r\n" % (content_type, size))
+            self.write_all(client, header.encode())
+            while True:
+                block = asset.read(512)
+                if not block:
+                    break
+                self.write_all(client, block)
 
     def respond(self, client, status, content_type, body):
         reason = {200: "OK", 202: "Accepted", 400: "Bad Request",
@@ -436,16 +465,13 @@ class WifiSetup:
         self.write_all(client, header.encode() + body)
 
     def write_all(self, client, data):
-        written = client.write(data)
-        # MicroPython blocking socket.write normally writes all; handle short writes.
-        if isinstance(written, int):
-            while written < len(data):
-                if written <= 0:
-                    raise OSError("HTTP write failed")
-                n = client.write(data[written:])
-                if not isinstance(n, int) or n <= 0:
-                    raise OSError("HTTP write failed")
-                written += n
+        # Small writes limit transient socket and Python allocations.
+        offset = 0
+        while offset < len(data):
+            written = client.write(data[offset:])
+            if not isinstance(written, int) or written <= 0:
+                raise OSError("HTTP write failed")
+            offset += written
 
     def result(self, client, wants_json, status, message, reconnect=False):
         ok = 200 <= status < 300
@@ -457,5 +483,5 @@ class WifiSetup:
             # leave a POST document in browser history. One bounded flash notice.
             url = b"/?notice=" + "".join("%02x" % b for b in os.urandom(8)).encode()
             self.redirect_notice = (url, (ok, message, reconnect))
-            client.write(b"HTTP/1.1 303 See Other\r\nLocation: " + url +
+            self.write_all(client, b"HTTP/1.1 303 See Other\r\nLocation: " + url +
                          b"\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")

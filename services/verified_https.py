@@ -100,12 +100,15 @@ class VerifiedHttpsTransport:
             raise TransportError("API DNS failed")
         sock=None
         wrapped=None
+        stage="TCP_CONNECT"
         try:
             address=addresses[0]
             sock=self.socket.socket(address[0],address[1],address[2])
             sock.settimeout(18)
             sock.connect(address[-1])
+            stage="TLS_HANDSHAKE"
             wrapped=ctx.wrap_socket(sock,server_hostname=self.host)
+            stage="HTTP_WRITE"
             request=("{} {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\n"
                      "Connection: close\r\nContent-Type: application/json\r\n"
                      "Content-Length: {}\r\n".format(method,path,self.host,len(data)))
@@ -113,7 +116,10 @@ class VerifiedHttpsTransport:
                 if not key or not all(c in ASCII_ALNUM + "-" for c in key):
                     raise ValueError("Invalid header name")
                 request+="{}: {}\r\n".format(key,value)
-            _write_all(wrapped,request.encode()+b"\r\n"+data)
+            _write_all(wrapped,request.encode()+b"\r\n")
+            if data:
+                _write_all(wrapped,data)
+            stage="HTTP_READ"
             received=b""
             while b"\r\n\r\n" not in received:
                 received+=_read_some(wrapped,256)
@@ -166,9 +172,11 @@ class VerifiedHttpsTransport:
             return response
         except TransportError:
             raise
-        except Exception:
-            # Includes TLS/hostname rejection, DNS and unexpected EOF.
-            raise TransportError("Authenticated HTTPS request failed")
+        except Exception as exc:
+            # No raw payload, host, keys, or untrusted error strings.
+            errno = exc.args[0] if exc.args and type(exc.args[0]) is int else None
+            raise TransportError("HTTPS stage: %s %s errno=%s" %
+                                 (stage, type(exc).__name__, errno))
         finally:
             if wrapped is not None:
                 try:wrapped.close()

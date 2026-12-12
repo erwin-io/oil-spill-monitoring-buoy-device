@@ -1,7 +1,13 @@
 """Independent AP server and cloud uplink workers; main thread owns hardware."""
 import json
 import _thread
-from drivers.a7670c_ppp import open_board_cellular
+import gc
+
+
+def open_board_cellular(clock):
+    # LTE code is not needed in memory while STA is connected.
+    from drivers.a7670c_ppp import open_board_cellular as open_cellular
+    return open_cellular(clock)
 from services.device_identity import load_identity
 from services.verified_https import load_cloud_profile, create_verified_transport
 from services.wifi_setup import WifiSetup, load_wifi
@@ -24,6 +30,24 @@ def send_pending(queue, pending, identity, transport):
     if status in (200, 201):
         queue.acknowledge(path)
     return response
+
+def native_memory():
+    try:
+        import esp32
+        regions = esp32.idf_heap_info(esp32.HEAP_DATA)
+        return sum(r[1] for r in regions), max(r[2] for r in regions)
+    except (ImportError, AttributeError, ValueError, OSError):
+        return -1, -1
+
+
+def upload_memory_ready(wifi):
+    # Give an active portal request priority over starting a new handshake.
+    # No lock is held through TLS, so AP can still accept during uploads.
+    if getattr(wifi, "http_busy", False) is True:
+        return False
+    gc.collect()
+    return not hasattr(gc, "mem_free") or gc.mem_free() >= 24576
+
 
 def network_status(wifi, route=None, phase="IDLE"):
     """Actual interface state, not internet or cloud reachability."""
@@ -68,6 +92,8 @@ def error_details(stage, exc):
             if ("'" + name + "'") in reason:
                 detail = "missing API: " + name
                 break
+    if stage == "UPLOAD_HTTPS" and isinstance(reason, str) and reason.startswith("HTTPS stage:"):
+        detail = reason
     print("Network error:", stage, type(exc).__name__, "errno:", errno, detail)
 
 
@@ -113,8 +139,9 @@ def portal_worker(clock, settings, should_stop, control, portal):
                 if clock.ticks_diff(clock.ticks_ms(), last_report) >= 60000:
                     import gc
                     free = gc.mem_free() if hasattr(gc, "mem_free") else -1
-                    print("AP service: polls=%d max_poll_ms=%d free_heap_bytes=%d" %
-                          (requests, worst_ms, free))
+                    native_free, native_block = native_memory()
+                    print("AP service: polls=%d max_poll_ms=%d free_heap_bytes=%d native_free=%d native_largest=%d" %
+                          (requests, worst_ms, free, native_free, native_block))
                     requests, worst_ms, last_report = 0, 0, clock.ticks_ms()
                 retry_ms = 1000
                 clock.sleep_ms(20)
@@ -254,7 +281,14 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                         synced = True
                         print("Uplink route:", route)
                     if settings.get("uploadEnabled") is True and due(last_upload, upload_delay):
+                        if not upload_memory_ready(wifi):
+                            print("Cloud upload deferred: AP busy or low Python heap; queue retained")
+                            last_upload = clock.ticks_ms()
+                            upload_delay = 5000
+                            clock.sleep_ms(250)
+                            continue
                         upload_stage = "UPLOAD_QUEUE"
+                        pending = identity = profile = transport = response = None
                         try:
                             pending = queue.peek()
                             if pending is None:
@@ -287,6 +321,8 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                             upload_delay = retry_delay
                             retry_delay = min(60000, retry_delay * 2)
                         finally:
+                            pending = identity = profile = transport = response = None
+                            gc.collect()
                             last_upload = clock.ticks_ms()
                 else:
                     report(phase="STA_CONNECTING" if saved else "WIFI_SETUP")

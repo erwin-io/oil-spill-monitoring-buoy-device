@@ -144,3 +144,14 @@ class TLSTests(unittest.TestCase):
                                             {Header("X-Device-ID"):"buoy_01"}, {})["status"],201)
         with self.assertRaises(TransportError):
             VerifiedHttpsTransport("api.éxample.com",b"x"*200,net,FakeTls())
+
+
+    def test_tls_failure_has_safe_stage_and_errno(self):
+        from unittest.mock import Mock
+        net=FakeSockets(b"")
+        tls=FakeTls()
+        tls.context.wrap_socket=Mock(side_effect=OSError(-123))
+        with self.assertRaises(TransportError) as exc:
+            VerifiedHttpsTransport("api.example.com",b"x"*200,net,tls).request(
+                "POST","/api/v1/device/optical-measurements",{}, {})
+        self.assertIn("TLS_HANDSHAKE OSError errno=-123", str(exc.exception))

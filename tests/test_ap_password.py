@@ -69,6 +69,7 @@ class APPasswordTests(unittest.TestCase):
         wifi.server = Mock()
         wifi.apply_password = Mock()
         client = Mock()
+        client.write.side_effect = lambda data: len(data)
         wifi.server.accept.return_value = (client, ("192.168.4.2", 1234))
         data = body.encode()
         client.recv.return_value = (("POST " + path + " HTTP/1.1\r\nAccept: application/json\r\nContent-Length: " +
@@ -167,9 +168,10 @@ class APPasswordTests(unittest.TestCase):
         wifi.poll()
         response = b"".join(c.args[0] for c in client.write.call_args_list)
         self.assertIn(b"text/html", response)
-        self.assertIn(b"BlueGuard Buoy", response)
-        self.assertIn(b"No reconnect needed", response)
-        self.assertIn(b'id="notice"', response)
+        body = self.decode_chunked(response)
+        self.assertIn(b"BlueGuard Buoy", body)
+        self.assertIn(b"No reconnect needed", body)
+        self.assertIn(b'id="notice"', body)
         self.assertIsNone(wifi.redirect_notice)
 
     def test_status_fragment_no_full_page_and_script_intercepts_all_forms(self):
@@ -180,10 +182,12 @@ class APPasswordTests(unittest.TestCase):
         self.assertIn(b'id="operations"', response)
         self.assertNotIn(b"<!doctype", response)
         html = page(wifi.control, "test-token").decode()
-        self.assertIn('document.addEventListener("submit"', html)
-        self.assertIn("e.preventDefault()", html)
-        self.assertIn("new URLSearchParams(new FormData(form))", html)
-        self.assertIn("setInterval(refresh,5000)", html)
+        self.assertIn('src="/portal.js"', html)
+        script = Path("web/portal.js").read_text()
+        self.assertIn('document.addEventListener("submit"', script)
+        self.assertIn("e.preventDefault()", script)
+        self.assertIn("new URLSearchParams(new FormData(form))", script)
+        self.assertIn("setInterval(refresh,5000)", script)
 
 
     def test_health_and_streamed_dashboard(self):
@@ -198,9 +202,12 @@ class APPasswordTests(unittest.TestCase):
         self.assertGreater(len(chunks), 4)
         self.assertLessEqual(max(map(len, chunks)), 3072)
         raw = b"".join(chunks)
-        self.assertIn(b"HTTP/1.0 200 OK", raw)
-        self.assertIn(b"BlueGuard Buoy", raw)
-        self.assertIn(b'Save AP password', raw)
+        self.assertIn(b"HTTP/1.1 200 OK", raw)
+        self.assertIn(b"Transfer-Encoding: chunked", raw)
+        self.assertTrue(raw.endswith(b"0\r\n\r\n"))
+        body = self.decode_chunked(raw)
+        self.assertIn(b"BlueGuard Buoy", body)
+        self.assertIn(b'Save AP password', body)
         self.assertNotIn(b"303 See Other", raw)
 
     def test_invalid_get_does_not_redirect(self):
@@ -219,3 +226,36 @@ class APPasswordTests(unittest.TestCase):
         client.write.assert_called_once()
         self.assertIn("SEND_DASHBOARD", str(log.call_args_list))
         client.close.assert_called_once()
+
+
+    def decode_chunked(self, raw):
+        body = raw.split(b"\r\n\r\n", 1)[1]
+        out = b""
+        while True:
+            size, body = body.split(b"\r\n", 1)
+            n = int(size, 16)
+            if not n:
+                self.assertEqual(body, b"\r\n")
+                return out
+            out += body[:n]
+            self.assertEqual(body[n:n+2], b"\r\n")
+            body = body[n+2:]
+
+    def test_assets_stream_from_flash(self):
+        for path, filename in (("/portal.js", "web/portal.js"), ("/portal.css", "web/portal.css")):
+            wifi, client = self.request("/", "ignored")
+            client.recv.return_value = ("GET " + path + " HTTP/1.1\r\n\r\n").encode()
+            wifi.poll()
+            writes = [c.args[0] for c in client.write.call_args_list]
+            self.assertLessEqual(max(map(len, writes)), 512)
+            header, body = b"".join(writes).split(b"\r\n\r\n", 1)
+            self.assertIn(b"200 OK", header)
+            self.assertEqual(body, Path(filename).read_bytes())
+            self.assertFalse(wifi.http_busy)
+
+    def test_none_write_is_not_success(self):
+        wifi, client = self.request("/", "ignored")
+        client.write.side_effect = None
+        client.write.return_value = None
+        with self.assertRaises(OSError):
+            wifi.write_all(client, b"test")
