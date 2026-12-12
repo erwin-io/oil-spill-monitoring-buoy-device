@@ -9,7 +9,10 @@ from drivers.as7341 import SpectralSensor
 from services.edge_model import load_model, classify
 from config import PUMP_PIN, I2C_SDA, I2C_SCL, MEASUREMENT_SCHEMA
 
-def timestamp():
+def timestamp(clock_synchronized=False):
+    # A plausible calendar year alone does not establish a valid RTC.
+    if not clock_synchronized:
+        return None
     t = time.gmtime()
     if not 2026 <= t[0] <= 2036:
         return None
@@ -363,7 +366,7 @@ def run(network=None, pump=None, cancelled=None, progress=print):
                 clock.sleep_ms(0)
                 record = cycle.run(progress=progress)
                 record.update({"measurementId": uid(),
-                               "measuredAt": timestamp(), "bootId": boot_id,
+                               "measuredAt": timestamp(getattr(network.portal, "clock_synchronized", False) is True), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})
                 print("Running Random Forest prediction")
                 result = detection_status(record, model)

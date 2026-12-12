@@ -36,11 +36,37 @@ class MeasurementQueue:
             candidates = names
         path = self.folder + "/" + candidates[0]
         with open(path) as stream:
-            return path, json.load(stream)
+            record = json.load(stream)
+        # The original record remains byte-for-byte unchanged. Persisted
+        # marker makes the corrected payload stable across resets/retries.
+        try:
+            os.stat(path + ".unknown-time")
+        except OSError as exc:
+            if not exc.args or exc.args[0] != 2:
+                raise
+        else:
+            record["measuredAt"] = None
+        return path, record
+
+    def mark_time_unknown(self, path):
+        marker = path + ".unknown-time"
+        with open(marker + ".tmp", "w") as stream:
+            stream.write("TIMESTAMP_OUT_OF_RANGE\n")
+        if hasattr(os, "replace"):
+            os.replace(marker + ".tmp", marker)
+        else:
+            os.rename(marker + ".tmp", marker)
+        if hasattr(os, "sync"):
+            os.sync()
 
     def defer(self, path):
         self.deferred.add(path.rsplit('/',1)[-1])
 
     def acknowledge(self, path):
         os.remove(path)
+        try:
+            os.remove(path + ".unknown-time")
+        except OSError as exc:
+            if not exc.args or exc.args[0] != 2:
+                print("Queue marker cleanup failed; accepted measurement removed")
         self.deferred.discard(path.rsplit('/',1)[-1])

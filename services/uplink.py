@@ -51,6 +51,12 @@ def send_pending(queue, pending, identity, transport):
     status = response.get("status")
     if status in (200, 201):
         queue.acknowledge(path)
+    elif (status == 422 and response.get("code") == "TIMESTAMP_OUT_OF_RANGE"
+          and record.get("measuredAt") is not None and hasattr(queue, "mark_time_unknown")):
+        # Server explicitly rejected this timestamp before storing the record.
+        # Persist the upload decision before retry; never invent a time.
+        queue.mark_time_unknown(path)
+        print("Timestamp rejected; next upload will use unknown acquisition time; original retained until acknowledgement")
     return response
 
 def native_memory():
@@ -126,6 +132,7 @@ class PortalState:
     def __init__(self):
         self.wifi = None
         self.revision = 0
+        self.clock_synchronized = False
         # Serialize only shared radio configuration. Never hold across HTTP,
         # TLS, NTP, PPP or optical operations.
         self.radio_lock = _thread.allocate_lock()
@@ -206,6 +213,7 @@ class TimeSync:
         self.route = None
         self.last_attempt = None
         self.interval = self.RETRY_MS
+        self.synchronized = False
 
     @staticmethod
     def _ntp():
@@ -223,6 +231,7 @@ class TimeSync:
             return
         try:
             self.synchronize()
+            self.synchronized = True
             self.interval = self.REFRESH_MS
             print("Clock synchronized via", route)
         except Exception as exc:
@@ -273,6 +282,7 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                                 {"state": lte_state, "signalStrengthDbm": signal_dbm,
                                  "ip": ip, "lastError": lte_error})
         status["selectedMode"] = mode
+        status["clockSynchronized"] = portal.clock_synchronized
         if status != last_status:
             last_status = status
             if on_status is not None:
@@ -410,6 +420,8 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                 else:
                     report("INVALID_CONNECTIVITY_SETTINGS")
                 time_sync.tick(route)
+                # Keep trust across link outages within this running boot.
+                portal.clock_synchronized = time_sync.synchronized
                 if route:
                     if settings.get("uploadEnabled") is True and due(last_upload, upload_delay):
                         if not upload_memory_ready(wifi):

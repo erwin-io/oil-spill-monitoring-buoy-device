@@ -545,3 +545,59 @@ class UplinkTests(unittest.TestCase):
         self.assertFalse(ppp_ready(modem))
         modem.ifconfig.return_value=("10.136.21.181",)*4
         self.assertTrue(ppp_ready(modem))
+
+    def test_timestamp_rejected_record_retries_unknown_time_across_restart(self):
+        import tempfile,os,json
+        from services.measurement_queue import MeasurementQueue
+        from services.uplink import send_pending
+        from unittest.mock import Mock
+        identity={"deviceId":"test","deviceKey":"test"}
+        with tempfile.TemporaryDirectory() as folder:
+            q=MeasurementQueue(folder)
+            record={"measurementId":"sample","measuredAt":"2031-01-01T00:00:00Z","bootId":"boot","uptimeTicksMs":90000}
+            q.save(record)
+            path=os.path.join(folder,"sample.json")
+            transport=Mock()
+            transport.request.return_value={"status":422,"code":"TIMESTAMP_OUT_OF_RANGE"}
+            send_pending(q,q.peek(),identity,transport)
+            with open(path) as f:
+                self.assertEqual(json.load(f),record)
+            q=MeasurementQueue(folder)
+            corrected=q.peek()[1]
+            self.assertEqual(corrected,dict(record,measuredAt=None))
+            transport.request.return_value={"status":503}
+            send_pending(q,q.peek(),identity,transport)
+            self.assertEqual(MeasurementQueue(folder).peek()[1],corrected)
+            transport.request.return_value={"status":201}
+            send_pending(q,q.peek(),identity,transport)
+            self.assertEqual(q.names(),[])
+            self.assertFalse(os.path.exists(path+".unknown-time"))
+
+    def test_validation_error_does_not_rewrite_timestamp(self):
+        import tempfile
+        from services.measurement_queue import MeasurementQueue
+        from services.uplink import send_pending
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as folder:
+            q=MeasurementQueue(folder)
+            record={"measurementId":"sample","measuredAt":"2026-12-13T00:00:00Z"}
+            q.save(record)
+            transport=Mock()
+            transport.request.return_value={"status":422,"code":"VALIDATION_ERROR"}
+            send_pending(q,q.peek(),{"deviceId":"test","deviceKey":"test"},transport)
+            self.assertEqual(q.peek()[1],record)
+
+    def test_clock_trust_survives_disconnect_but_requires_success(self):
+        from services.uplink import TimeSync
+        from unittest.mock import Mock
+        clock=Mock()
+        clock.ticks_ms.return_value=0
+        sync=Mock(side_effect=[OSError(12),None])
+        t=TimeSync(clock,sync)
+        t.tick("LTE")
+        self.assertFalse(t.synchronized)
+        t.tick(None)
+        t.tick("LTE")
+        self.assertTrue(t.synchronized)
+        t.tick(None)
+        self.assertTrue(t.synchronized)

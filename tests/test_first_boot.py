@@ -307,3 +307,11 @@ class FirstBootTests(unittest.TestCase):
              patch("builtins.print"):
             main.run_device()
         self.assertEqual(order, ["wifi", "settings"])
+
+    def test_timestamp_requires_verified_sync(self):
+        from unittest.mock import patch
+        from app.monitor import timestamp
+        with patch("app.monitor.time.gmtime", return_value=(2026,12,13,1,2,3,0,0)):
+            self.assertIsNone(timestamp())
+            self.assertIsNone(timestamp(False))
+            self.assertEqual(timestamp(True),"2026-12-13T01:02:03Z")
