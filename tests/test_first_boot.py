@@ -183,8 +183,7 @@ class FirstBootTests(unittest.TestCase):
              patch.object(monitor, "run") as run, \
              patch("app.terminal.menu", side_effect=visit_menu):
             main.run_terminal()
-        self.assertEqual(run.call_count, 2)
-        self.assertEqual(run.call_args.kwargs, {"network": network, "pump": pump})
+        run.assert_not_called()
         network.stop.assert_called_once()
 
     def test_readable_novel_spectrum_is_unknown_not_oil_or_clean(self):

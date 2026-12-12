@@ -22,7 +22,7 @@ def run_terminal():
             bus = I2C(0, sda=Pin(I2C_SDA), scl=Pin(I2C_SCL), freq=100000, timeout=50000)
             return SamplingCycle(clock, pump, SpectralSensor(bus, clock))
         def autonomous():
-            run(network=network, pump=pump)
+            print("Exit with Q, then set_mode('AUTO') and reset to resume automatic operation.")
         menu(cycle_factory, pump, autonomous)
     finally:
         pump(False)
@@ -31,12 +31,16 @@ def run_terminal():
 
 if __name__ == "__main__":
     if sys.implementation.name == "micropython":
-        from app.monitor import startup_settings, run
+        from app.monitor import startup_settings
+        from app.mode_control import ModeControl, current_mode, serial_selected, MAINTENANCE
         settings = startup_settings()
         if settings is not None:
-            if settings.get("bootMode") == "calibration":
-                run_terminal()
-            else:
-                run()
+            try:
+                if current_mode(settings) == MAINTENANCE and serial_selected(settings):
+                    run_terminal()
+                else:
+                    ModeControl(settings).serve()
+            except KeyboardInterrupt:
+                print("Stopped; use REPL mode script before reset.")
     else:
         print("BlueGuard: run python -m unittest discover -s tests -v for offline checks.")

@@ -33,11 +33,33 @@ def decode(value):
     return out.decode("utf-8")
 
 
-FORM = b"""<!doctype html><meta name="viewport" content="width=device-width">
-<h1>BlueGuard Wi-Fi setup</h1><form method="post" action="/">
-<label>Wi-Fi name <input name="ssid" required maxlength="32"></label><br>
-<label>Password <input name="password" type="password" maxlength="63"></label><br>
-<button>Save Wi-Fi</button></form>"""
+def escape(value):
+    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;")
+
+
+def page(control, token):
+    hidden = '<input type="hidden" name="token" value="' + token + '">'
+    html = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>BlueGuard</title><style>body{font:16px sans-serif;max-width:620px;margin:24px auto;padding:12px;color:#123345}section{border:1px solid #bacbd2;border-radius:10px;padding:14px;margin:12px 0}input,select,button{box-sizing:border-box;width:100%;padding:10px;margin:5px 0}button{background:#075b78;color:white;border:0;border-radius:6px}small{display:block}pre{white-space:pre-wrap}</style><h1>BlueGuard Buoy</h1>'
+    html += '<section><h2>Wi-Fi (STA)</h2><form method="post" action="/">' + hidden + '<label>Wi-Fi name<input name="ssid" required maxlength="32"></label><label>Password<input name="password" type="password" maxlength="63"></label><button>Save Wi-Fi</button></form></section>'
+    if control is None:
+        return (html + '<p>Serial maintenance session: use Thonny for operations.</p>').encode()
+    state = control.snapshot()
+    html += '<section><h2>Mode: ' + escape(state["mode"]) + '</h2><p>' + ('Busy / queued' if state["busy"] or state["pending"] else 'Idle') + '</p><pre>' + escape(state["message"]) + '</pre><a href="/">Refresh status</a></section>'
+    def form(action, title, warning, inputs=""):
+        return '<section><h3>' + title + '</h3><p>' + warning + '</p><form method="post" action="/control">' + hidden + '<input type="hidden" name="action" value="' + action + '">' + inputs + '<label>Type YES after checking safety<input name="confirm" required maxlength="3"></label><button>' + title + '</button></form></section>'
+    if state["mode"] == "AUTO":
+        html += form("maintenance", "Pause auto / enter maintenance", "Stops sampling and commands pump OFF before maintenance.")
+    else:
+        html += form("stop", "Stop operation", "Cancel current or queued maintenance operation.")
+        if not state["busy"] and not state["pending"] and not state["fault"]:
+            html += form("auto", "Resume automatic monitoring", "Reconnect and prime rated pump; verify safe enclosed UV and water path before starting.")
+            base = '<label>Independent sample ID<input name="group" maxlength="96" required></label><label>Acquisitions<input name="count" type="number" min="1" max="30" value="3" required></label>'
+            water = '<label>Water type<select name="water"><option>DISTILLED</option><option>TAP</option><option>CLEAN_SEAWATER</option></select></label>'
+            html += form("water", "Clean-water calibration", "Confirm entire wetted path is oil-free, primed and UV enclosed.", base + water)
+            html += form("oil", "Oil training records", "Only use verified fuel-compatible, ignition-safe sampling equipment, primed pump and enclosed UV.", base + water + '<label>Oil type<input name="oil" required maxlength="96"></label><label>Actual preparation / concentration<input name="note" maxlength="96"></label>')
+            html += form("empty", "Empty chamber calibration", "Physically disconnect pump with power OFF first. Clean empty chamber, enclosed UV.", base + '<label>Condition<select name="condition"><option>DRY</option><option>DAMP</option></select></label>')
+            html += form("flush", "Flush (60 seconds)", "Disconnect UV with power OFF before flush; use rated primed pump, fresh water, separate waste, no fuel hazard.")
+    return html.encode()
 
 
 class WifiSetup:
@@ -47,6 +69,8 @@ class WifiSetup:
         self.sta = network.WLAN(network.STA_IF)
         self.name, self.password = name, password
         self.server = None
+        self.control = None
+        self.token = "".join("%02x" % b for b in os.urandom(16))
 
     def open(self):
         import socket
@@ -105,11 +129,11 @@ class WifiSetup:
             header, body = data.split(b"\r\n\r\n", 1)
             lines = header.split(b"\r\n")
             if lines[0].startswith(b"GET / "):
-                reply = FORM
-            elif lines[0].startswith(b"POST / "):
+                reply = page(self.control, self.token)
+            elif lines[0].startswith(b"POST / ") or lines[0].startswith(b"POST /control "):
                 lengths = [int(l.split(b":", 1)[1]) for l in lines[1:]
                            if l.lower().startswith(b"content-length:")]
-                if len(lengths) != 1 or not 0 < lengths[0] <= 512:
+                if len(lengths) != 1 or not 0 < lengths[0] <= 1024:
                     raise ValueError("Invalid form size")
                 while len(body) < lengths[0]:
                     part = client.recv(256)
@@ -117,7 +141,20 @@ class WifiSetup:
                         raise ValueError("Short form")
                     body += part
                 fields = dict(p.split(b"=", 1) for p in body[:lengths[0]].split(b"&"))
-                ssid, password = decode(fields[b"ssid"]), decode(fields[b"password"])
+                fields = {decode(k): decode(v) for k, v in fields.items()}
+                if fields.get("token") != self.token:
+                    raise ValueError("Invalid request token")
+                if lines[0].startswith(b"POST /control "):
+                    if self.control is None:
+                        raise ValueError("Serial maintenance is exclusive")
+                    try:
+                        self.control.request(fields)
+                        reply = b"Request queued. <a href='/'>Return to status</a>"
+                    except (ValueError, TypeError) as exc:
+                        reply = ("Rejected: " + escape(exc) + " <a href='/'>Return</a>").encode()
+                    client.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n" + reply)
+                    return False
+                ssid, password = fields["ssid"], fields["password"]
                 if not 1 <= len(ssid.encode()) <= 32 or not (
                     password == "" or 8 <= len(password) <= 63
                 ):
@@ -131,7 +168,7 @@ class WifiSetup:
                 reply = b"Saved. The buoy will attempt Wi-Fi."
             else:
                 reply = b"Use the setup page."
-            client.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: " +
+            client.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\nContent-Length: " +
                          str(len(reply)).encode() + b"\r\n\r\n" + reply)
         except Exception:
             pass

@@ -13,3 +13,29 @@ class SystemClock:
             time.sleep_ms(ms)
         else:
             time.sleep(ms / 1000)
+
+
+class OperationCancelled(Exception):
+    pass
+
+
+class CancellableClock:
+    """Cooperative stop during waits; native hardware calls remain bounded by their drivers."""
+    def __init__(self, clock, cancelled):
+        self.clock, self.cancelled = clock, cancelled
+
+    def ticks_ms(self):
+        return self.clock.ticks_ms()
+
+    def ticks_diff(self, now, before):
+        return self.clock.ticks_diff(now, before)
+
+    def sleep_ms(self, ms):
+        while ms > 0:
+            if self.cancelled():
+                raise OperationCancelled()
+            step = min(ms, 100)
+            self.clock.sleep_ms(step)
+            ms -= step
+        if self.cancelled():
+            raise OperationCancelled()

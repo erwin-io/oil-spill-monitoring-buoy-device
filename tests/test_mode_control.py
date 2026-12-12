@@ -1,0 +1,53 @@
+import unittest
+from unittest.mock import patch
+from app.mode_control import ModeControl, current_mode, serial_selected, validate_job, empty_records
+from app.runtime import CancellableClock, OperationCancelled
+from tests.test_terminal import Sensor
+from tests.test_sampling_poc import Clock
+from app.sampling import SamplingCycle
+
+class ModeTests(unittest.TestCase):
+    def test_default_and_legacy(self):
+        self.assertEqual(current_mode({}), "AUTO")
+        self.assertEqual(current_mode({"bootMode": "calibration"}), "MAINTENANCE")
+        self.assertTrue(serial_selected({"bootMode": "calibration"}))
+
+    def test_auto_pauses_before_jobs_allowed(self):
+        c = ModeControl({})
+        with self.assertRaises(ValueError):
+            c.request({"action": "flush", "confirm": "YES"})
+        c.request({"action": "maintenance", "confirm": "YES"})
+        self.assertTrue(c.stopped())
+        self.assertEqual(c.begin_pending()[0], "maintenance")
+        with patch("app.mode_control.persist_mode"):
+            c.change_mode("MAINTENANCE")
+        c.finish("done")
+        c.request({"action": "flush", "confirm": "YES"})
+        with self.assertRaises(ValueError):
+            c.request({"action": "auto", "confirm": "YES"})
+        self.assertEqual(c.begin_pending()[0], "flush")
+        c.request({"action": "stop", "confirm": "YES"})
+        self.assertTrue(c.stopped())
+
+    def test_confirmation_and_label(self):
+        with self.assertRaises(ValueError):
+            validate_job({"action": "flush"})
+        job = validate_job({"action": "oil", "confirm": "YES", "group": "oil1",
+                            "water": "DISTILLED", "oil": "ENGINE_OIL"})
+        self.assertEqual(job[1]["meta"]["label"], "PETROLEUM_OIL")
+
+    def test_empty_never_energizes_pump(self):
+        state = {"pump": False, "uv": True}
+        calls, rows = [], []
+        cycle = SamplingCycle(Clock(), calls.append, Sensor(state))
+        empty_records(cycle, "empty1", "DRY", 2, lambda _: None, rows.append)
+        self.assertEqual(calls, [False, False])
+        self.assertEqual([r["label"] for r in rows], ["EMPTY", "EMPTY"])
+        self.assertEqual(len(rows[0]["rawUvOn"]), 5)
+
+    def test_cooperative_cancel(self):
+        clock = Clock()
+        c = CancellableClock(clock, lambda: clock.now >= 200)
+        with self.assertRaises(OperationCancelled):
+            c.sleep_ms(30000)
+        self.assertEqual(clock.now, 200)

@@ -7,7 +7,7 @@ from app.runtime import SystemClock
 from config import DEFAULT_RECORD_COUNT
 from services.edge_model import load_model, LABELS
 
-MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\nW = Clean water calibration (NORMAL)\n"
+MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\nW = Clean water calibration (NORMAL)\nE = Empty chamber calibration (pump disconnected)\n"
         "P = Prediction test\nA = Autonomous monitoring\n"
         "H = Hardware diagnostics\nF = Flush water path (60 seconds)\nS = Stop / pump OFF\nQ = Exit to REPL")
 
@@ -105,6 +105,16 @@ def clean_water_calibration(cycle, read=input, output=print, save=append_record)
     output("Export dataset and retrain on desktop; no automatic model change.")
 
 
+def empty_calibration(cycle, read=input, output=print):
+    from app.mode_control import empty_records
+    group = read("Independent empty preparation ID > ").strip()
+    condition = read("Condition (DRY/DAMP) > ").strip().upper()
+    count = int(read("Number of acquisitions [3] > ").strip() or "3")
+    if read("Confirm pump physically disconnected, empty clean chamber and enclosed UV (YES) > ").strip() != "YES":
+        return
+    empty_records(cycle, group, condition, count, output)
+
+
 def prediction(cycle, read=input, output=print, loader=load_model):
     model = loader()
     if read("Confirm unseen sample, primed pump and enclosed UV (YES) > ").strip() != "YES":
@@ -139,7 +149,7 @@ def menu(cycle_factory, pump, autonomous, read=input, output=print):
                     autonomous()
                 continue
             actions = {"B": baseline, "C": calibration, "W": clean_water_calibration,
-                       "P": prediction, "H": diagnostic}
+                       "P": prediction, "H": diagnostic, "E": empty_calibration}
             if cmd not in actions:
                 output("Unknown command")
                 continue

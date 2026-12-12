@@ -2,7 +2,7 @@
 import json
 import os
 import time
-from app.runtime import SystemClock
+from app.runtime import SystemClock, CancellableClock, OperationCancelled
 from app.sampling import SamplingCycle, CYCLE_MS
 from services.measurement_queue import MeasurementQueue
 from drivers.as7341 import SpectralSensor
@@ -249,7 +249,8 @@ def publish_live_result(status, record, queue, output=print):
 
 class NetworkRuntime:
     """One network worker per menu/standalone runtime, independent of sensing."""
-    def __init__(self, settings, clock):
+    def __init__(self, settings, clock, control=None):
+        self.control = control
         self.settings = settings
         self.clock = clock
         self.queue = MeasurementQueue()
@@ -268,8 +269,10 @@ class NetworkRuntime:
         try:
             import _thread
             from services.uplink import worker
-            _thread.start_new_thread(worker, (self.clock, self.queue, self.settings,
-                                              lambda: self.stopped, self.update))
+            args = (self.clock, self.queue, self.settings, lambda: self.stopped, self.update)
+            if self.control is not None:
+                args += (self.control,)
+            _thread.start_new_thread(worker, args)
         except Exception:
             self.status["phase"] = "WORKER_START_FAILED"
             print("Uplink unavailable; local monitoring continues")
@@ -278,13 +281,15 @@ class NetworkRuntime:
         self.stopped = True
 
 
-def run(network=None, pump=None):
+def run(network=None, pump=None, cancelled=None, progress=print):
     """Standalone sensing or menu sensing sharing the boot network worker."""
     settings = network.settings if network is not None else startup_settings()
     if settings is None:
         return
     from machine import I2C, Pin
     clock = network.clock if network is not None else SystemClock()
+    if cancelled is not None:
+        clock = CancellableClock(clock, cancelled)
     if pump is None:
         pump = relay(PUMP_PIN, settings["pumpActiveLow"])
     owns_network = network is None
@@ -307,7 +312,7 @@ def run(network=None, pump=None):
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             print("Random Forest: no compatible model; collecting calibration data")
         print("BlueGuard V7 AS7341 monitoring | 256x / 200.16 ms | 90-second cycle | continuous UV (hardware-powered)")
-        while True:
+        while cancelled is None or not cancelled():
             start = clock.ticks_ms()
             try:
                 print("Cycle started")
@@ -317,7 +322,8 @@ def run(network=None, pump=None):
                     sensor = SpectralSensor(bus, clock)
                     cycle = SamplingCycle(clock, pump, sensor)
                     print("AS7341 initialized")
-                record = cycle.run(progress=print)
+                clock.sleep_ms(0)
+                record = cycle.run(progress=progress)
                 record.update({"measurementId": uid(),
                                "measuredAt": timestamp(), "bootId": boot_id,
                                "uptimeTicksMs": clock.ticks_ms()})
@@ -326,16 +332,21 @@ def run(network=None, pump=None):
                 print("Prediction complete")
                 result["network"] = network.status
                 result["uploadEnabled"] = settings["uploadEnabled"]
-                publish_live_result(result, record, queue)
+                publish_live_result(result, record, queue, progress)
+            except OperationCancelled:
+                return "CANCELLED"
             except Exception as exc:
                 pump(False)
                 print("Cycle failed:", type(exc).__name__, str(exc))
-                print("Monitoring stopped; pump OFF command issued. Check hardware before restarting.")
-                return
+                progress("Monitoring stopped; pump OFF command issued. Check hardware before restarting.")
+                return "FAULT"
             remaining = max(0, CYCLE_MS - clock.ticks_diff(clock.ticks_ms(), start))
             print("Pump OFF; next cycle in approximately %d seconds" % ((remaining + 999) // 1000))
             while clock.ticks_diff(clock.ticks_ms(), start) < CYCLE_MS:
                 clock.sleep_ms(100)
+        return "CANCELLED"
+    except OperationCancelled:
+        return "CANCELLED"
     finally:
         pump(False)
         if owns_network and network is not None:

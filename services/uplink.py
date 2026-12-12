@@ -51,7 +51,7 @@ def error_details(stage, exc):
     print("Network error:", stage, type(exc).__name__, "errno:", errno)
 
 
-def worker(clock, queue, settings, should_stop=lambda: False, on_status=None):
+def worker(clock, queue, settings, should_stop=lambda: False, on_status=None, control=None):
     wifi = None
     last_status = None
     def report(route=None, phase="IDLE"):
@@ -64,6 +64,7 @@ def worker(clock, queue, settings, should_stop=lambda: False, on_status=None):
             print("Network status:", json.dumps(status))
     try:
         wifi = WifiSetup(settings["apName"], settings["apPassword"])
+        wifi.control = control
     except Exception as exc:
         report(phase="WIFI_INIT_FAILED")
         print("Uplink unavailable:", type(exc).__name__)

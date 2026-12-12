@@ -9,6 +9,7 @@
     "app/terminal.py",
     "app/monitor.py",
     "app/runtime.py",
+    "app/mode_control.py",
     "app/sampling.py",
     "drivers/__init__.py",
     "drivers/a7670c_ppp.py",
