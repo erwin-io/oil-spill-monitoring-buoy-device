@@ -163,8 +163,9 @@ class APPasswordTests(unittest.TestCase):
         location = response.split(b"Location: ", 1)[1].split(b"\r\n", 1)[0]
         self.assertTrue(location.startswith(b"/?notice="))
         client.recv.return_value = b"GET " + location + b" HTTP/1.1\r\n\r\n"
+        client.write.reset_mock()
         wifi.poll()
-        response = client.write.call_args.args[0]
+        response = b"".join(c.args[0] for c in client.write.call_args_list)
         self.assertIn(b"text/html", response)
         self.assertIn(b"BlueGuard Buoy", response)
         self.assertIn(b"No reconnect needed", response)
@@ -183,3 +184,38 @@ class APPasswordTests(unittest.TestCase):
         self.assertIn("e.preventDefault()", html)
         self.assertIn("new URLSearchParams(new FormData(form))", html)
         self.assertIn("setInterval(refresh,5000)", html)
+
+
+    def test_health_and_streamed_dashboard(self):
+        wifi, client = self.request("/", "ignored")
+        client.recv.return_value = b"GET /health HTTP/1.1\r\n\r\n"
+        wifi.poll()
+        self.assertIn(b"BlueGuard AP HTTP OK", client.write.call_args.args[0])
+        client.write.reset_mock()
+        client.recv.return_value = b"GET /?fresh=1 HTTP/1.1\r\n\r\n"
+        wifi.poll()
+        chunks = [c.args[0] for c in client.write.call_args_list]
+        self.assertGreater(len(chunks), 4)
+        self.assertLessEqual(max(map(len, chunks)), 3072)
+        raw = b"".join(chunks)
+        self.assertIn(b"HTTP/1.0 200 OK", raw)
+        self.assertIn(b"BlueGuard Buoy", raw)
+        self.assertIn(b'Save AP password', raw)
+        self.assertNotIn(b"303 See Other", raw)
+
+    def test_invalid_get_does_not_redirect(self):
+        wifi, client = self.request("/", "ignored")
+        client.recv.return_value = b"GET /missing HTTP/1.1\r\n\r\n"
+        wifi.poll()
+        self.assertIn(b"404 Not Found", client.write.call_args.args[0])
+        self.assertNotIn(b"Location:", client.write.call_args.args[0])
+
+    def test_dashboard_write_failure_does_not_redirect(self):
+        wifi, client = self.request("/", "ignored")
+        client.recv.return_value = b"GET / HTTP/1.1\r\n\r\n"
+        client.write.side_effect = OSError(12)
+        with patch("builtins.print") as log:
+            wifi.poll()
+        client.write.assert_called_once()
+        self.assertIn("SEND_DASHBOARD", str(log.call_args_list))
+        client.close.assert_called_once()

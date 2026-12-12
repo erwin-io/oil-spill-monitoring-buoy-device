@@ -8,6 +8,9 @@ import json
 class TransportError(Exception):
     pass
 
+
+ASCII_ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
 def load_cloud_profile(path="/blueguard-cloud.json"):
     try:
         with open(path) as f:
@@ -66,7 +69,7 @@ def _read_chunked(stream,buf,limit):
 
 class VerifiedHttpsTransport:
     def __init__(self,host,ca_der,net_socket,tls_module, max_response=8192):
-        if not isinstance(host,str) or "." not in host or not host.replace(".","").replace("-","").isalnum():
+        if not isinstance(host,str) or "." not in host or not all(c in ASCII_ALNUM + ".-" for c in host):
             raise TransportError("Invalid API hostname")
         if not isinstance(ca_der,bytes) or len(ca_der)<100 or len(ca_der)>8192:
             raise TransportError("Trusted CA DER is required")
@@ -107,7 +110,7 @@ class VerifiedHttpsTransport:
                      "Connection: close\r\nContent-Type: application/json\r\n"
                      "Content-Length: {}\r\n".format(method,path,self.host,len(data)))
             for key,value in headers.items():
-                if not key or not all(c.isalnum() or c=="-" for c in key):
+                if not key or not all(c in ASCII_ALNUM + "-" for c in key):
                     raise ValueError("Invalid header name")
                 request+="{}: {}\r\n".format(key,value)
             _write_all(wrapped,request.encode()+b"\r\n"+data)

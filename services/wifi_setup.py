@@ -109,13 +109,24 @@ def notice_markup(notice=None):
 
 
 def page(control, token, default_password=False, notice=None):
+    # Desktop rendering helper; the device sends the individual pieces.
+    return b"".join(part.encode() for part in page_parts(control, token, default_password, notice))
+
+
+def page_parts(control, token, default_password=False, notice=None):
     hidden = '<input type="hidden" name="token" value="' + token + '">'
     html = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>BlueGuard</title><style>body{font:16px sans-serif;max-width:620px;margin:24px auto;padding:12px;color:#123345}section{border:1px solid #bacbd2;border-radius:10px;padding:14px;margin:12px 0}input,select,button{box-sizing:border-box;width:100%;padding:10px;margin:5px 0}button{background:#075b78;color:white;border:0;border-radius:6px}small{display:block}pre{white-space:pre-wrap}.password-row{display:flex;align-items:center;gap:8px}.password-row input{flex:1;min-width:0}.password-row button{width:auto;flex:none;min-width:64px;background:#e5edf0;color:#123345;border:1px solid #bacbd2}button{cursor:pointer}a{color:#075b78}</style><script>function togglePassword(b){var f=document.getElementById(b.getAttribute("aria-controls"));var show=f.type==="password";f.type=show?"text":"password";b.textContent=show?"Hide":"Show";b.setAttribute("aria-pressed",show?"true":"false");}</script><h1>BlueGuard Buoy</h1><p>Device configuration</p><nav><a href="#wifi">Wi-Fi (STA)</a> | <a href="#ap">AP password</a></nav>'
-    html += PORTAL_SCRIPT + notice_markup(notice)
+    yield html
+    yield PORTAL_SCRIPT
+    yield notice_markup(notice)
+    if default_password:
+        yield '<p><small>Factory AP password in use. Anyone nearby who knows it can access device controls. Change it when convenient.</small></p>'
+    yield operation_panel(control, token)
     wifi_section = ('<section id="wifi"><h2>Wi-Fi (STA)</h2><form method="post" action="/">' + hidden +
                     '<label>Wi-Fi name<input name="ssid" required maxlength="32"></label>' +
                     password_field("Wi-Fi password", "password", 'maxlength="63" autocomplete="off"') +
                     '<button>Save Wi-Fi</button></form></section>')
+    yield wifi_section
     ap_section = ('<section id="ap"><h2>Access point (AP) password</h2><p>Optional: change the password used to connect directly to BlueGuard.</p>'
                   '<form method="post" action="/ap-password">' + hidden +
                   password_field("Current AP password", "current", 'required maxlength="63" autocomplete="current-password"') +
@@ -123,9 +134,7 @@ def page(control, token, default_password=False, notice=None):
                   password_field("Confirm new password", "repeat", 'required minlength="8" maxlength="63" autocomplete="new-password"') +
                   '<small>8–63 characters. You may keep your current password. A unique password is recommended.</small>'
                   '<button>Save AP password</button></form></section>')
-    if default_password:
-        html += '<p><small>Factory AP password in use. Anyone nearby who knows it can access device controls. Change it when convenient.</small></p>'
-    return (html + operation_panel(control, token) + wifi_section + ap_section).encode()
+    yield ap_section
 
 
 def operation_panel(control, token):
@@ -274,17 +283,24 @@ class WifiSetup:
             raise
         changed = False
         wants_json = False
+        method = None
+        response_started = False
+        stage = "READ_HEADER"
         try:
-            client.settimeout(1)
+            client.settimeout(2)
             data = b""
-            while b"\r\n\r\n" not in data and len(data) < 2048:
+            while b"\r\n\r\n" not in data and len(data) < 4096:
                 part = client.recv(256)
                 if not part:
                     return False
                 data += part
+            if b"\r\n\r\n" not in data:
+                self.respond(client, 431, "text/plain", b"Request headers too large")
+                return False
             header, body = data.split(b"\r\n\r\n", 1)
-            if len(header) > 2048:
-                raise ValueError("Request header too large")
+            if len(header) > 4096:
+                self.respond(client, 431, "text/plain", b"Request headers too large")
+                return False
             lines = header.split(b"\r\n")
             wants_json = any(l.lower().startswith(b"accept:") and b"application/json" in l.lower()
                              for l in lines[1:])
@@ -292,22 +308,28 @@ class WifiSetup:
             if len(request) != 3:
                 raise ValueError("Invalid request")
             method, path = request[:2]
+            if method == b"GET" and path == b"/health":
+                self.respond(client, 200, "text/plain", b"BlueGuard AP HTTP OK")
+                return False
             if method == b"GET" and (path == b"/" or path.startswith(b"/?")):
+                stage = "SEND_DASHBOARD"
+                print("AP HTTP: GET dashboard")
                 notice = None
                 saved_notice = getattr(self, "redirect_notice", None)
                 if saved_notice is not None and path == saved_notice[0]:
                     notice = saved_notice[1]
                     self.redirect_notice = None
-                self.respond(client, 200, "text/html", page(self.control, self.token,
-                                                           self.password == DEFAULT_AP_PASSWORD,
-                                                           notice))
+                response_started = True
+                self.respond_page(client, notice)
+                print("AP HTTP: dashboard sent")
                 return False
             if method == b"GET" and path == b"/status":
                 self.respond(client, 200, "text/html", operation_panel(self.control, self.token).encode())
                 return False
             if method != b"POST" or path not in (b"/", b"/control", b"/ap-password"):
-                self.result(client, wants_json, 404, "Unknown configuration request")
+                self.respond(client, 404, "text/plain", b"Unknown configuration request")
                 return False
+            stage = "FORM"
             lengths = [int(l.split(b":", 1)[1]) for l in lines[1:]
                        if l.lower().startswith(b"content-length:")]
             if len(lengths) != 1 or not 0 < lengths[0] <= 2048:
@@ -364,15 +386,25 @@ class WifiSetup:
             message = str(exc)
             if not message or len(message) > 160 or any(x in message for x in ("invalid literal", "unpack", "non-hex", "Unicode", "substring")):
                 message = "Invalid configuration request. Check the fields and try again."
-            try:
-                self.result(client, wants_json, 400, message)
-            except Exception:
-                pass
-        except Exception:
-            try:
-                self.result(client, wants_json, 500, "Request could not be confirmed. Check connection and device storage before retrying.")
-            except Exception:
-                pass
+            if not response_started:
+                try:
+                    if method == b"POST":
+                        self.result(client, wants_json, 400, message)
+                    else:
+                        self.respond(client, 400, "text/plain", b"Invalid HTTP request")
+                except Exception:
+                    pass
+        except Exception as exc:
+            # Log only stage/type, never credentials or request data.
+            print("AP HTTP failure:", stage, type(exc).__name__)
+            if not response_started:
+                try:
+                    if method == b"POST":
+                        self.result(client, wants_json, 500, "Request could not be confirmed. Check connection and device storage before retrying.")
+                    else:
+                        self.respond(client, 503, "text/plain", b"AP temporarily busy. Open /health or retry the dashboard.")
+                except Exception:
+                    pass
         finally:
             try:
                 client.close()
@@ -385,13 +417,25 @@ class WifiSetup:
                 self.apply_password()
         return changed
 
+    def respond_page(self, client, notice=None):
+        # HTTP/1.0 close-delimited response avoids building a second full-size
+        # HTML/UTF-8 buffer just to calculate Content-Length.
+        self.write_all(client, b"HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n")
+        for part in page_parts(self.control, self.token,
+                               self.password == DEFAULT_AP_PASSWORD, notice):
+            for start in range(0, len(part), 768):
+                self.write_all(client, part[start:start + 768].encode())
+
     def respond(self, client, status, content_type, body):
         reason = {200: "OK", 202: "Accepted", 400: "Bad Request",
-                  403: "Forbidden", 404: "Not Found", 500: "Server Error"}[status]
+                  403: "Forbidden", 404: "Not Found", 431: "Request Header Fields Too Large",
+                  500: "Server Error", 503: "Service Unavailable"}[status]
         header = ("HTTP/1.1 %d %s\r\nContent-Type: %s; charset=utf-8\r\n"
                   "Cache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n"
                   "Content-Length: %d\r\n\r\n" % (status, reason, content_type, len(body)))
-        data = header.encode() + body
+        self.write_all(client, header.encode() + body)
+
+    def write_all(self, client, data):
         written = client.write(data)
         # MicroPython blocking socket.write normally writes all; handle short writes.
         if isinstance(written, int):

@@ -59,6 +59,15 @@ def error_details(stage, exc):
              "Wifi Invalid Interface", "Wifi Timeout", "WiFi Out of Memory", "AP address not ready",
              "timed out", "ETIMEDOUT", "EAGAIN")
     detail = reason if reason in known else ("text error" if reason else "")
+    if isinstance(exc, AttributeError):
+        # Attribute errors from known runtime APIs can be logged without
+        # including arbitrary exception strings or credential values.
+        for name in ("isalnum", "SSLContext", "PROTOCOL_TLS_CLIENT", "CERT_REQUIRED",
+                     "verify_mode", "load_verify_locations", "wrap_socket",
+                     "getaddrinfo", "write", "read", "peek", "acknowledge"):
+            if ("'" + name + "'") in reason:
+                detail = "missing API: " + name
+                break
     print("Network error:", stage, type(exc).__name__, "errno:", errno, detail)
 
 
@@ -245,16 +254,24 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                         synced = True
                         print("Uplink route:", route)
                     if settings.get("uploadEnabled") is True and due(last_upload, upload_delay):
+                        upload_stage = "UPLOAD_QUEUE"
                         try:
                             pending = queue.peek()
                             if pending is None:
                                 upload_delay = 5000
                             else:
                                 # Only allocate TLS/CA/credentials when a queued record exists.
-                                response = send_pending(queue, pending, load_identity(),
-                                                        create_verified_transport(load_cloud_profile()))
+                                upload_stage = "UPLOAD_IDENTITY"
+                                identity = load_identity()
+                                upload_stage = "UPLOAD_PROFILE"
+                                profile = load_cloud_profile()
+                                upload_stage = "UPLOAD_TRANSPORT"
+                                transport = create_verified_transport(profile)
+                                upload_stage = "UPLOAD_HTTPS"
+                                response = send_pending(queue, pending, identity, transport)
                                 status = response.get("status")
                                 if status in (200, 201):
+                                    print("Cloud upload accepted:", status)
                                     retry_delay = 5000
                                     upload_delay = 1000
                                 else:
@@ -266,7 +283,7 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                                         if type(retry_after) is int and 1 <= retry_after <= 300:
                                             upload_delay = max(upload_delay, retry_after * 1000)
                         except Exception as exc:
-                            error_details("UPLOAD", exc)
+                            error_details(upload_stage, exc)
                             upload_delay = retry_delay
                             retry_delay = min(60000, retry_delay * 2)
                         finally:

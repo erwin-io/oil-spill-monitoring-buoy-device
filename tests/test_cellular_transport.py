@@ -129,3 +129,18 @@ class TLSTests(unittest.TestCase):
         with self.assertRaises(TransportError):
             transport.request("GET","/api/v1/device/optical-measurements",{},None)
 
+
+
+    def test_ascii_hostname_and_header_without_isalnum_dependency(self):
+        class Host(str):
+            def replace(self, *args):
+                raise AssertionError("Do not rely on replace/isalnum")
+        class Header(str):
+            def isalnum(self):
+                raise AssertionError("Do not rely on isalnum")
+        net=FakeSockets(b"HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\n{}")
+        transport=VerifiedHttpsTransport(Host("api.example.com"),b"x"*200,net,FakeTls())
+        self.assertEqual(transport.request("POST","/api/v1/device/optical-measurements",
+                                            {Header("X-Device-ID"):"buoy_01"}, {})["status"],201)
+        with self.assertRaises(TransportError):
+            VerifiedHttpsTransport("api.éxample.com",b"x"*200,net,FakeTls())
