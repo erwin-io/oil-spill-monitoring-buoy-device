@@ -313,3 +313,32 @@ class UplinkTests(unittest.TestCase):
         self.assertIn("WIFI_INIT", output.call_args.args)
         self.assertIn("Wifi Not Started", output.call_args.args)
         self.assertNotIn("secret123", str(output.call_args_list))
+
+
+    def test_time_sync_retries_failure_and_resyncs_on_route_change(self):
+        from services.uplink import TimeSync
+        from unittest.mock import Mock
+        class Clock:
+            now = 0
+            def ticks_ms(self): return self.now
+            def ticks_diff(self, a, b): return a-b
+        clock = Clock()
+        sync = Mock(side_effect=[OSError(12), None, None, None])
+        t = TimeSync(clock, sync)
+        t.tick(None)
+        self.assertEqual(sync.call_count, 0)
+        t.tick("WIFI")
+        clock.now = 59999
+        t.tick("WIFI")
+        self.assertEqual(sync.call_count, 1)
+        clock.now = 60000
+        t.tick("WIFI")
+        self.assertEqual(sync.call_count, 2)
+        clock.now += TimeSync.REFRESH_MS-1
+        t.tick("WIFI")
+        self.assertEqual(sync.call_count, 2)
+        clock.now += 1
+        t.tick("WIFI")
+        self.assertEqual(sync.call_count, 3)
+        t.tick("LTE")
+        self.assertEqual(sync.call_count, 4)

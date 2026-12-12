@@ -171,6 +171,43 @@ def portal_worker(clock, settings, should_stop, control, portal):
                 error_details("AP_CLOSE", exc)
 
 
+class TimeSync:
+    """Retry failed NTP without blocking optical or AP tasks."""
+    RETRY_MS = 60000
+    REFRESH_MS = 6 * 60 * 60 * 1000
+
+    def __init__(self, clock, synchronize=None):
+        self.clock = clock
+        self.synchronize = synchronize or self._ntp
+        self.route = None
+        self.last_attempt = None
+        self.interval = self.RETRY_MS
+
+    @staticmethod
+    def _ntp():
+        import ntptime
+        ntptime.settime()
+
+    def tick(self, route):
+        if route != self.route:
+            self.route = route
+            self.last_attempt = None
+        if not route:
+            return
+        now = self.clock.ticks_ms()
+        if self.last_attempt is not None and self.clock.ticks_diff(now, self.last_attempt) < self.interval:
+            return
+        try:
+            self.synchronize()
+            self.interval = self.REFRESH_MS
+            print("Clock synchronized via", route)
+        except Exception as exc:
+            self.interval = self.RETRY_MS
+            error_details("NTP_SYNC", exc)
+        finally:
+            self.last_attempt = self.clock.ticks_ms()
+
+
 def worker(clock, queue, settings, should_stop, on_status, portal):
     """STA/LTE, NTP and TLS only. No AP server work or AP teardown here."""
     wifi = None
@@ -199,7 +236,7 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
     retry_delay = 5000
     lte_attempted = False
     offline_since = clock.ticks_ms()
-    synced = False
+    time_sync = TimeSync(clock)
 
     def due(last, interval):
         return last is None or clock.ticks_diff(clock.ticks_ms(), last) >= interval
@@ -267,19 +304,14 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
                             error_details("LTE_CONNECT", exc)
                             release_cellular()
                 if previous != route:
-                    synced = False
                     last_upload = None
                     retry_delay = upload_delay = 5000
                 if route:
                     report(route, "LINK_UP")
-                    if not synced:
-                        try:
-                            import ntptime
-                            ntptime.settime()
-                        except Exception:
-                            pass
-                        synced = True
+                    if previous != route:
                         print("Uplink route:", route)
+                time_sync.tick(route)
+                if route:
                     if settings.get("uploadEnabled") is True and due(last_upload, upload_delay):
                         if not upload_memory_ready(wifi):
                             print("Cloud upload deferred: AP busy or low Python heap; queue retained")
@@ -329,7 +361,8 @@ def worker(clock, queue, settings, should_stop, on_status, portal):
             except Exception as exc:
                 error_details(stage, exc)
                 release_cellular()
-                route, synced = None, False
+                route = None
+                time_sync.tick(None)
                 report(phase="RETRY")
                 clock.sleep_ms(1000)
             clock.sleep_ms(250)
