@@ -91,3 +91,40 @@ class NetworkStatusService:
             "packetAttached": attached,
             "httpsReady": False,  # LTE status alone never proves TLS readiness.
         }
+
+# Separate file avoids overwriting optical commissioning or maintenance settings.
+CONNECTIVITY_PATH = "/blueguard-connectivity.json"
+
+def validate_connectivity_mode(mode):
+    if mode not in ("LTE", "WIFI"):
+        raise ValueError("Select LTE or WIFI")
+    return mode
+
+def load_connectivity_mode(path=CONNECTIVITY_PATH):
+    import json
+    from config import DEFAULT_NETWORK_MODE
+    try:
+        with open(path, "r") as stream:
+            data = json.load(stream)
+    except OSError as exc:
+        if exc.args and exc.args[0] == 2:
+            return validate_connectivity_mode(DEFAULT_NETWORK_MODE)
+        raise
+    if not isinstance(data, dict) or set(data) != {"mode"}:
+        raise ValueError("Invalid connectivity configuration")
+    return validate_connectivity_mode(data["mode"])
+
+def set_connectivity_mode(mode, path=CONNECTIVITY_PATH):
+    """Explicit local selection; applied on next controlled restart."""
+    import json
+    import os
+    mode = validate_connectivity_mode(mode)
+    with open(path + ".tmp", "w") as stream:
+        json.dump({"mode": mode}, stream)
+    if hasattr(os, "replace"):
+        os.replace(path + ".tmp", path)
+    else:
+        os.rename(path + ".tmp", path)
+    if hasattr(os, "sync"):
+        os.sync()
+    return mode

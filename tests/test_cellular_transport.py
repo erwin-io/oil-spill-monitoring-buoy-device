@@ -225,3 +225,42 @@ class ModemStageDiagnosticsTests(unittest.TestCase):
             terminal.command("AT")
         self.assertEqual(exc.exception.code,"CME_ERROR")
         self.assertNotIn("private value",str(exc.exception))
+
+class PersistentConnectivityTests(unittest.TestCase):
+    def test_default_lte_and_explicit_persisted_wifi(self):
+        import tempfile,os
+        from services.network import load_connectivity_mode,set_connectivity_mode
+        with tempfile.TemporaryDirectory() as folder:
+            path=os.path.join(folder,"mode.json")
+            self.assertEqual(load_connectivity_mode(path),"LTE")
+            set_connectivity_mode("WIFI",path)
+            self.assertEqual(load_connectivity_mode(path),"WIFI")
+            with self.assertRaises(ValueError):set_connectivity_mode("AUTO",path)
+            self.assertEqual(load_connectivity_mode(path),"WIFI")
+            set_connectivity_mode("LTE",path)
+            self.assertEqual(load_connectivity_mode(path),"LTE")
+
+    def test_registration_waits_beyond_previous_timeout(self):
+        class DelayedRegistration(UART):
+            def write(self,raw):
+                if raw==b"AT+CEREG?\r":
+                    count=self.calls.count("AT+CEREG?")
+                    self.responses["AT+CEREG?"]=b"+CEREG: 0,2\r\nOK\r\n" if count<40 else b"+CEREG: 0,1\r\nOK\r\n"
+                return super().write(raw)
+        uart=DelayedRegistration({"AT":b"OK\r\n","ATE0":b"OK\r\n",
+                   "AT+CPIN?":b"+CPIN: READY\r\nOK\r\n",
+                   "AT+CSQ":b"+CSQ: 23,0\r\nOK\r\n",
+                   'AT+CGDCONT=1,"IP","internet"':b"OK\r\n",
+                   "ATD*99***1#":b"CONNECT\r\n"})
+        clock=Clock()
+        self.assertTrue(A7670CPPP(uart,clock,PPP).connect("internet"))
+        self.assertGreaterEqual(clock.ms,60000)
+
+    def test_indefinite_registration_can_stop(self):
+        uart=UART({"AT":b"OK\r\n","ATE0":b"OK\r\n",
+                   "AT+CPIN?":b"+CPIN: READY\r\nOK\r\n",
+                   "AT+CEREG?":b"+CEREG: 0,2\r\nOK\r\n"})
+        clock=Clock()
+        with self.assertRaises(CellularError) as exc:
+            A7670CPPP(uart,clock,PPP).connect("internet",should_stop=lambda:clock.ms>=3000)
+        self.assertEqual(exc.exception.code,"CANCELLED")

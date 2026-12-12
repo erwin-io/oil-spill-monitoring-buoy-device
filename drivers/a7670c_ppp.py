@@ -122,28 +122,40 @@ class A7670CPPP:
             # Some modems already ended the data session; require AT again.
             at.command("AT", timeout_ms=2500)
 
-    def connect(self, apn, register_timeout_ms=45000, ppp_timeout_ms=60000):
+    def connect(self, apn, register_timeout_ms=None, ppp_timeout_ms=60000,
+                should_stop=None, on_progress=None):
+        def check_stop():
+            if should_stop is not None and should_stop():
+                raise CellularError("Connection cancelled", "CANCELLED")
+        def progress(state):
+            self.status=state
+            if on_progress is not None:
+                on_progress(state)
+        check_stop()
         from services.provisioning import validate_settings
         validate_settings({"label":"BlueGuard","apn":apn})
         if self.ppp is not None and self.ppp.isconnected():
             return True
         at=ATLineTerminal(self.uart,self.clock)
-        self.status="PROBING"
+        progress("PROBING")
         self.signal_dbm=None
         self.sim_status=None
         self.registration=None
         self.command_mode(at)
-        self.status="AT_ECHO_OFF"
+        check_stop()
+        progress("AT_ECHO_OFF")
         at.command("ATE0")
-        self.status="SIM_CHECK"
+        check_stop()
+        progress("SIM_CHECK")
         self.sim_status=_sim_status(at.command("AT+CPIN?"))
         print("LTE SIM:", self.sim_status)
         if self.sim_status!="READY":
             self.status="SIM_UNAVAILABLE"
             raise CellularError("SIM is not ready", "SIM_NOT_READY")
-        self.status="REGISTERING"
+        progress("REGISTERING")
         start=self.clock.ticks_ms()
         while True:
+            check_stop()
             registration=_registration(at.command("AT+CEREG?"))
             if registration != self.registration:
                 self.registration=registration
@@ -153,20 +165,23 @@ class A7670CPPP:
             if registration=="DENIED":
                 self.status="REGISTRATION_DENIED"
                 raise CellularError("LTE registration denied", "REGISTRATION_DENIED")
-            if self.clock.ticks_diff(self.clock.ticks_ms(),start)>=register_timeout_ms:
+            if register_timeout_ms is not None and self.clock.ticks_diff(self.clock.ticks_ms(),start)>=register_timeout_ms:
                 self.status="REGISTRATION_TIMEOUT"
                 raise CellularError("LTE registration timeout", "REGISTRATION_TIMEOUT")
             self.clock.sleep_ms(1500)
-        self.status="SIGNAL_CHECK"
+        check_stop()
+        progress("SIGNAL_CHECK")
         self.signal_dbm=_signal(at.command("AT+CSQ"))
         print("LTE signal dBm:", self.signal_dbm)
-        self.status="PDP_CONFIG"
+        check_stop()
+        progress("PDP_CONFIG")
         # PDP: configure only the APN value from the approved local form.
         at.command('AT+CGDCONT=1,"IP","'+apn+'"')
         # Dial *99***1#; PPP takes over the UART after CONNECT.
-        self.status="DIALING"
+        check_stop()
+        progress("DIALING")
         at.command("ATD*99***1#",timeout_ms=30000,terminal="CONNECT")
-        self.status="PPP_NEGOTIATING"
+        progress("PPP_NEGOTIATING")
         self.ppp=self.ppp_factory(self.uart)
         # Current MicroPython PPP.connect owns activation; older ports may expose active().
         if hasattr(self.ppp, "active"):
@@ -174,12 +189,13 @@ class A7670CPPP:
         self.ppp.connect()
         start=self.clock.ticks_ms()
         while not self.ppp.isconnected():
+            check_stop()
             if self.clock.ticks_diff(self.clock.ticks_ms(),start)>=ppp_timeout_ms:
                 self.disconnect()
                 self.status="PPP_NEGOTIATING"
                 raise CellularError("PPP connection timeout", "PPP_TIMEOUT")
             self.clock.sleep_ms(250)
-        self.status="PPP_CONNECTED"
+        progress("PPP_CONNECTED")
         return True
 
     def disconnect(self):

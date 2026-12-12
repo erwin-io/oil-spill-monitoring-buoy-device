@@ -7,3 +7,5 @@
 5. Reboot: automatic monitoring is default. Optional bootMode=calibration enables USB bench tools. Verify timing with loads disconnected and then rated hardware and clean water. Ctrl+C attempts pump OFF only; cut main power to extinguish UV or for emergency.
 
 LTE-first: connect verified modem RX/TX and power before boot. Run upload-firmware.bat from main (it pulls automatically). Observe serial Network status, LTE_CONNECTING, LTE LINK_UP, RTC sync and Cloud upload accepted 200/201 via LTE. Physical validation is required. Do not change calibration, identity or TLS files.
+
+Current policy: default LTE only, no automatic Wi-Fi failover. Save explicit LTE/WIFI mode on the local portal and safely restart to apply. Sampling and queue writes continue offline. Bounded modem attempts retry indefinitely; no overall registration deadline.

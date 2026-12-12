@@ -39,7 +39,7 @@ class UplinkTests(unittest.TestCase):
         wifi.ap.ifconfig.return_value = ("192.168.4.1",)
         wifi.sta.active.return_value = True
         wifi.sta.isconnected.return_value = False
-        status = network_status(wifi, phase="WIFI_FALLBACK")
+        status = network_status(wifi, phase="STA_CONNECTING")
         self.assertEqual(status["ap"]["ip"], "192.168.4.1")
         self.assertTrue(status["ap"]["portalReady"])
         self.assertFalse(status["sta"]["connected"])
@@ -79,7 +79,8 @@ class UplinkTests(unittest.TestCase):
         queue = Queue()
         queue.record = None
         snapshots = []
-        with patch("services.uplink.open_board_cellular", side_effect=OSError("modem unavailable")), \
+        with patch("services.uplink.load_connectivity_mode", return_value="WIFI"), \
+             patch("services.uplink.open_board_cellular", side_effect=AssertionError("must not dial LTE")), \
              patch("services.uplink.load_wifi", return_value=("test", "secret123")), \
              patch("services.uplink.create_verified_transport") as tls, \
              patch("builtins.print"):
@@ -113,7 +114,8 @@ class UplinkTests(unittest.TestCase):
                 if self.now >= 1000:
                     portal.revision = 1
         clock = Clock()
-        with patch("services.uplink.open_board_cellular", side_effect=OSError("modem unavailable")), \
+        with patch("services.uplink.load_connectivity_mode", return_value="WIFI"), \
+             patch("services.uplink.open_board_cellular", side_effect=AssertionError("must not dial LTE")), \
              patch("services.uplink.load_wifi", return_value=("test", "secret123")), \
              patch("services.uplink.load_identity", return_value={"deviceId":"x","deviceKey":"y"}), \
              patch("services.uplink.load_cloud_profile", return_value={}), \
@@ -260,7 +262,8 @@ class UplinkTests(unittest.TestCase):
         cloud = threading.Thread(target=guarded, args=(worker,
             (clock, queue, settings, stop.is_set, None, portal)), daemon=True)
         with patch("services.uplink.WifiSetup", return_value=wifi), \
-             patch("services.uplink.open_board_cellular", side_effect=OSError("modem unavailable")), \
+             patch("services.uplink.load_connectivity_mode", return_value="WIFI"), \
+             patch("services.uplink.open_board_cellular", side_effect=AssertionError("must not dial LTE")), \
              patch("services.uplink.load_wifi", return_value=("test", "secret123")), \
              patch("services.uplink.load_identity", return_value={"deviceId": "x", "deviceKey": "y"}), \
              patch("services.uplink.load_cloud_profile", return_value={}), \
@@ -370,7 +373,8 @@ class UplinkTests(unittest.TestCase):
              patch("services.uplink.TimeSync._ntp"), patch("builtins.print"):
             worker(clock, queue, {"apn":"internet","uploadEnabled":True},
                    lambda: bool(queue.acked), snapshots.append, PortalState())
-        modem.connect.assert_called_once_with("internet", register_timeout_ms=45000, ppp_timeout_ms=60000)
+        from unittest.mock import ANY
+        modem.connect.assert_called_once_with("internet", register_timeout_ms=None, ppp_timeout_ms=60000, should_stop=ANY, on_progress=ANY)
         self.assertEqual(queue.acked, ["sample.json"])
         self.assertTrue(any(s["route"]=="LTE" and s["lte"]["signalStrengthDbm"]==-73 for s in snapshots))
         modem.disconnect.assert_called_once()
@@ -411,8 +415,10 @@ class UplinkTests(unittest.TestCase):
              patch("services.uplink.TimeSync._ntp"), patch("builtins.print"):
             worker(clock, queue, {"apn":"internet","uploadEnabled":True},
                    lambda: clock.now>=310000, snapshots.append, portal)
-        self.assertEqual(attempts,[0,300000])
-        self.assertTrue(any(s["route"]=="WIFI" for s in snapshots))
+        self.assertEqual(attempts,[0,5000])
+        self.assertFalse(any(s["route"]=="WIFI" for s in snapshots))
+        wifi.sta.connect.assert_not_called()
+        self.assertTrue(all(s["selectedMode"]=="LTE" for s in snapshots))
         self.assertTrue(any(s["route"]=="LTE" for s in snapshots))
         self.assertFalse(active[0])
         modem.connect.assert_called_once()
@@ -436,5 +442,75 @@ class UplinkTests(unittest.TestCase):
              patch("services.uplink.open_board_cellular", side_effect=fail), patch("builtins.print"):
             worker(clock,queue,{"apn":"internet","uploadEnabled":True},
                    lambda:clock.now>=91000,None,PortalState())
-        self.assertEqual(attempts,[0,30000,90000])
+        self.assertEqual(attempts,[0,5000,15000,35000,65000])
         self.assertEqual(queue.acked,[])
+
+    def test_wifi_disconnected_never_dials_lte_and_retains_queue(self):
+        from services.uplink import worker, PortalState
+        from unittest.mock import Mock, patch
+        class Clock:
+            now=0
+            def ticks_ms(self): return self.now
+            def ticks_diff(self,a,b): return a-b
+            def sleep_ms(self,ms): self.now+=ms
+        clock=Clock()
+        portal=PortalState()
+        wifi=portal.wifi=Mock()
+        wifi.sta.active.return_value=True
+        wifi.sta.isconnected.return_value=False
+        queue=Queue()
+        snapshots=[]
+        with patch("services.uplink.load_connectivity_mode",return_value="WIFI"), \
+             patch("services.uplink.load_wifi",return_value=("saved","password")), \
+             patch("services.uplink.open_board_cellular") as modem, \
+             patch("services.uplink.create_verified_transport") as transport, patch("builtins.print"):
+            worker(clock,queue,{"apn":"internet","uploadEnabled":True},
+                   lambda:clock.now>=61000,snapshots.append,portal)
+        modem.assert_not_called()
+        transport.assert_not_called()
+        self.assertEqual(wifi.sta.connect.call_count,3)
+        self.assertEqual(queue.acked,[])
+        self.assertTrue(all(s["selectedMode"]=="WIFI" and s["route"]=="OFFLINE" for s in snapshots))
+
+    def test_sampling_can_persist_while_modem_is_initializing(self):
+        import threading
+        import tempfile
+        from app.runtime import SystemClock
+        from services.measurement_queue import MeasurementQueue
+        from services.uplink import worker, PortalState
+        from unittest.mock import Mock, patch
+        stop=threading.Event()
+        initializing=threading.Event()
+        release=threading.Event()
+        failures=[]
+        def connect(*args,**kwargs):
+            initializing.set()
+            release.wait(3)
+            raise OSError("still offline")
+        modem=Mock()
+        modem.connect.side_effect=connect
+        modem.status="REGISTERING"
+        modem.signal_dbm=None
+        with tempfile.TemporaryDirectory() as folder:
+            queue=MeasurementQueue(folder)
+            def run():
+                try:
+                    worker(SystemClock(),queue,{"apn":"internet","uploadEnabled":True},
+                           stop.is_set,None,PortalState())
+                except BaseException as exc:
+                    failures.append(exc)
+            with patch("services.uplink.load_connectivity_mode",return_value="LTE"), \
+                 patch("services.uplink.open_sta",side_effect=OSError("no WLAN")), \
+                 patch("services.uplink.open_board_cellular",return_value=modem), patch("builtins.print"):
+                thread=threading.Thread(target=run,daemon=True)
+                thread.start()
+                try:
+                    self.assertTrue(initializing.wait(2))
+                    for i in range(3):
+                        queue.save({"measurementId":"sample%d"%i,"uptimeTicksMs":i*90000})
+                    self.assertEqual(len(queue.names()),3)
+                finally:
+                    stop.set();release.set();thread.join(3)
+                self.assertFalse(thread.is_alive())
+                self.assertEqual(failures,[])
+                self.assertEqual(len(queue.names()),3)

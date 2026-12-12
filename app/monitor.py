@@ -245,6 +245,7 @@ def format_live_result(status, measurement_id, saved):
         "========== LIVE DETECTION ==========",
         format_oil_prediction(status),
         "AS7341: " + spectrum,
+        "Selected connectivity: %s" % (net.get("selectedMode") or "UNKNOWN"),
         "Network: %s | AP: %s | STA: %s / %s" %
         (net.get("route", "UNKNOWN"), on_off(ap.get("active")),
          on_off(sta.get("active")), connected(sta.get("connected"))),

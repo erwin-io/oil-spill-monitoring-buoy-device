@@ -18,10 +18,9 @@ AS7341_ASTEP = 599
 def optical_profile():
     return {"gainCode": AS7341_GAIN_CODE, "atime": AS7341_ATIME, "astep": AS7341_ASTEP}
 
-# LTE is the default for existing and new commissioned devices.
-WIFI_STA_FALLBACK = True
-LTE_REGISTRATION_TIMEOUT_MS = 45000
-LTE_PPP_TIMEOUT_MS = 60000
-LTE_RETRY_INITIAL_MS = 30000
-LTE_RETRY_MAX_MS = 120000
-LTE_WIFI_RECHECK_MS = 300000
+# Explicit persistent connectivity selection. No automatic fallback.
+DEFAULT_NETWORK_MODE = "LTE"
+LTE_PPP_TIMEOUT_MS = 60000  # Per-attempt recovery, not a connection deadline.
+LTE_RETRY_INITIAL_MS = 5000
+LTE_RETRY_MAX_MS = 30000
+WIFI_RETRY_MS = 30000

@@ -125,7 +125,18 @@ def page_parts(control, token, default_password=False, notice=None):
     if default_password:
         yield '<p><small>Factory AP password in use. Anyone nearby who knows it can access device controls. Change it when convenient.</small></p>'
     yield operation_panel(control, token)
-    wifi_section = ('<section id="wifi"><h2>Wi-Fi backup (STA)</h2><p>LTE is the primary cloud connection. Saved Wi-Fi is used when LTE is unavailable.</p><form method="post" action="/">' + hidden +
+    from services.network import load_connectivity_mode
+    try:
+        selected = load_connectivity_mode()
+    except (ValueError, OSError):
+        selected = "INVALID"
+    yield ('<section><h2>Cloud connectivity</h2><p>Saved mode: ' + escape(selected) +
+           '</p><p>Only the selected connection is used. Change takes effect after a safe restart.</p>' +
+           '<form method="post" action="/connectivity">' + hidden +
+           '<select name="mode"><option value="LTE"' + (' selected' if selected == "LTE" else '') +
+           '>GSM / LTE</option><option value="WIFI"' + (' selected' if selected == "WIFI" else '') +
+           '>Wi-Fi STA</option></select><button>Save connectivity mode</button></form></section>')
+    wifi_section = ('<section id="wifi"><h2>Wi-Fi (STA)</h2><p>Credentials are used only when Wi-Fi is explicitly selected.</p><form method="post" action="/">' + hidden +
                     '<label>Wi-Fi name<input name="ssid" required maxlength="32"></label>' +
                     password_field("Wi-Fi password", "password", 'maxlength="63" autocomplete="off"') +
                     '<button>Save Wi-Fi</button></form></section>')
@@ -339,7 +350,7 @@ class WifiSetup:
             if method == b"GET" and path == b"/status":
                 self.respond(client, 200, "text/html", operation_panel(self.control, self.token).encode())
                 return False
-            if method != b"POST" or path not in (b"/", b"/control", b"/ap-password"):
+            if method != b"POST" or path not in (b"/", b"/control", b"/ap-password", b"/connectivity"):
                 self.respond(client, 404, "text/plain", b"Unknown configuration request")
                 return False
             stage = "FORM"
@@ -373,6 +384,10 @@ class WifiSetup:
                     message = "AP password saved. Reconnect to BlueGuard using the new password, then reload."
                     reconnect = True
                 self.result(client, wants_json, 200, message, reconnect)
+            elif path == b"/connectivity":
+                from services.network import set_connectivity_mode
+                set_connectivity_mode(fields.get("mode"))
+                self.result(client, wants_json, 200, "Connectivity mode saved. Safely restart the buoy to apply it.")
             elif path == b"/control":
                 if self.control is None:
                     raise ValueError("Serial maintenance is exclusive")
@@ -393,7 +408,7 @@ class WifiSetup:
                 if hasattr(os, "sync"):
                     os.sync()
                 changed = True
-                self.result(client, wants_json, 200, "Wi-Fi settings saved. The buoy will attempt to connect.")
+                self.result(client, wants_json, 200, "Wi-Fi settings saved. Used only in Wi-Fi mode.")
         except (ValueError, TypeError, KeyError) as exc:
             # Only static or known validation messages; do not echo submitted credentials.
             message = str(exc)
