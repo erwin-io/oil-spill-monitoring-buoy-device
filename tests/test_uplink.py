@@ -299,21 +299,6 @@ class UplinkTests(unittest.TestCase):
         wifi.close_listener.assert_called_once()
 
 
-    def test_main_bootstrap_prepares_ap_before_workers(self):
-        from services.uplink import prepare_portal, PortalState
-        from unittest.mock import Mock, patch
-        portal = PortalState()
-        wifi = Mock()
-        def opened():
-            self.assertIs(portal.wifi, wifi)
-            self.assertTrue(portal.radio_lock.locked())
-        wifi.open.side_effect = opened
-        with patch("services.uplink.WifiSetup", return_value=wifi):
-            prepare_portal({"apName":"test","apPassword":"secret123"}, None, portal)
-        self.assertIs(portal.wifi, wifi)
-        self.assertIs(wifi.radio_lock, portal.radio_lock)
-        wifi.open.assert_called_once()
-
     def test_init_failure_backoff_and_safe_diagnostics(self):
         from services.uplink import portal_worker, PortalState
         from unittest.mock import Mock, patch

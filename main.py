@@ -31,9 +31,13 @@ def run_terminal():
 
 if __name__ == "__main__":
     if sys.implementation.name == "micropython":
+        print("BlueGuard boot: loading runtime")
         from app.monitor import startup_settings
         from app.mode_control import ModeControl, current_mode, serial_selected, MAINTENANCE
+        print("BlueGuard boot: loading settings")
         settings = startup_settings()
+        if settings is not None:
+            print("BlueGuard boot: mode", current_mode(settings))
         if settings is not None:
             try:
                 if current_mode(settings) == MAINTENANCE and serial_selected(settings):

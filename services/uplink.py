@@ -72,38 +72,25 @@ class PortalState:
         self.radio_lock = _thread.allocate_lock()
 
 
-def prepare_portal(settings, control, portal):
-    """Bootstrap Wi-Fi on the main thread before starting background tasks."""
-    try:
-        wifi = WifiSetup(settings["apName"], settings["apPassword"])
-        wifi.control = control
-        wifi.radio_lock = portal.radio_lock
-    except Exception as exc:
-        error_details("WIFI_BOOT_INIT", exc)
-        return
-    portal.wifi = wifi
-    try:
-        with portal.radio_lock:
-            wifi.open()
-    except Exception as exc:
-        error_details(getattr(wifi, "stage", "AP_BOOT_OPEN"), exc)
-
-
 def portal_worker(clock, settings, should_stop, control, portal):
     wifi = portal.wifi
     requests = 0
     last_report = clock.ticks_ms()
     worst_ms = 0
     retry_ms = 1000
+    print("AP worker: starting")
     try:
         while not should_stop():
             stage = "WIFI_INIT"
             try:
                 if wifi is None:
+                    print("AP worker: initializing Wi-Fi")
                     wifi = WifiSetup(settings["apName"], settings["apPassword"])
                     wifi.control = control
                     wifi.radio_lock = portal.radio_lock
                 stage = "AP_OPEN"
+                if portal.wifi is None:
+                    print("AP worker: opening protected AP")
                 with portal.radio_lock:
                     wifi.open()
                 portal.wifi = wifi

@@ -212,7 +212,9 @@ class ModeControl:
         from app.monitor import NetworkRuntime, relay, run
         from config import PUMP_PIN
         clock = SystemClock()
+        print("BlueGuard boot: initializing pump OFF")
         pump = relay(PUMP_PIN, self.settings["pumpActiveLow"])
+        print("BlueGuard boot: opening measurement queue")
         network = NetworkRuntime(self.settings, clock, self)
         try:
             network.start()

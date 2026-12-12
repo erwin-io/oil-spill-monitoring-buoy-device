@@ -270,11 +270,9 @@ class NetworkRuntime:
         self.started = True
         try:
             import _thread
-            from services.uplink import worker, portal_worker, PortalState, prepare_portal
+            from services.uplink import worker, portal_worker, PortalState
             self.portal = PortalState()
-            import gc
-            gc.collect()
-            prepare_portal(self.settings, self.control, self.portal)
+            print("BlueGuard boot: scheduling AP worker")
             _thread.start_new_thread(portal_worker, (self.clock, self.settings,
                                                    lambda: self.stopped, self.control, self.portal))
         except Exception:
@@ -283,11 +281,13 @@ class NetworkRuntime:
             if self.portal is None or self.portal.wifi is None:
                 return
         try:
+            print("BlueGuard boot: scheduling uplink worker")
             _thread.start_new_thread(worker, (self.clock, self.queue, self.settings,
                                              lambda: self.stopped, self.update, self.portal))
         except Exception:
             self.status["phase"] = "UPLINK_WORKER_START_FAILED"
             print("Uplink worker unavailable; AP and local monitoring continue")
+        print("BlueGuard boot: local runtime ready")
 
     def stop(self):
         self.stopped = True

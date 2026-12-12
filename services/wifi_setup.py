@@ -154,10 +154,14 @@ def operation_panel(control, token):
 
 class WifiSetup:
     def __init__(self, name, password):
-        import network
-        self.ap = network.WLAN(network.AP_IF)
-        self.sta = network.WLAN(network.STA_IF)
+        print("Wi-Fi init: loading local AP settings")
         self.name, self.password = name, load_ap_password(password)
+        print("Wi-Fi init: importing network")
+        import network
+        print("Wi-Fi init: AP interface")
+        self.ap = network.WLAN(network.AP_IF)
+        print("Wi-Fi init: STA interface")
+        self.sta = network.WLAN(network.STA_IF)
         self.pending_password = None
         self.redirect_notice = None
         self.server = None
@@ -177,8 +181,10 @@ class WifiSetup:
             self.close_listener()
             self.ap_configured = False
             self.stage = "AP_ACTIVATE"
+            print("AP init: activating radio")
             self.ap.active(True)
             self.stage = "AP_CONFIGURE"
+            print("AP init: applying protected configuration")
             try:
                 try:
                     self.ap.config(ssid=self.name, key=self.password, security=3)
@@ -198,6 +204,7 @@ class WifiSetup:
         if not ip or ip == "0.0.0.0":
             raise OSError("AP address not ready")
         self.stage = "AP_SOCKET_CREATE"
+        print("AP init: opening HTTP listener")
         server = socket.socket()
         try:
             try:
