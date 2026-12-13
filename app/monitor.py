@@ -217,13 +217,13 @@ def detection_status(record, model):
 def format_oil_prediction(status):
     """Plain language official status first; actual candidate is experimental."""
     label = status.get("candidateLabel")
-    signal = {"PETROLEUM_OIL": "Oil-like signal", "NORMAL": "No oil-like signal"}.get(label, "Not available")
+    signal = {"PETROLEUM_OIL": "OIL", "NORMAL": "NO OIL"}.get(label)
     score = status.get("modelScore")
     flags = status.get("qualityFlags", [])
     reason = status.get("predictionReason")
     check = oil_check_status(flags + ([reason] if reason else []), status.get("classification"))
-    lines = [oil_check_label(check),
-             "Experimental oil signal: " + signal,
+    lines = [("Oil prediction: " + signal) if signal is not None else "Oil prediction unavailable",
+             oil_check_label(check),
              "Model score: " + ("%.2f%%" % (score * 100) if score is not None else "N/A")]
     if reason:
         lines.append("Reliability: REJECTED - DO NOT USE AS CONFIRMED DETECTION")
@@ -371,7 +371,9 @@ def run(network=None, pump=None, cancelled=None, progress=print):
                 print("Running Random Forest prediction")
                 result = detection_status(record, model)
                 if network.control is not None:
-                    network.control.record_oil_check(oil_check_label(record["classification"]), record["measuredAt"])
+                    signal = {"OIL_LIKE_SIGNAL": "OIL", "NO_OIL_LIKE_SIGNAL": "NO OIL"}.get(record.get("oilSignal"))
+                    display = (signal + " - experimental; " + oil_check_label(record["classification"])) if signal else "Oil prediction unavailable"
+                    network.control.record_oil_check(display, record["measuredAt"])
                 print("Prediction complete")
                 result["network"] = network.status
                 result["uploadEnabled"] = settings["uploadEnabled"]

@@ -78,7 +78,7 @@ class TerminalTests(unittest.TestCase):
                 return "PETROLEUM_OIL", 0.99, None
         out = []
         prediction(self.cycle, self.reader("YES"), out.append, Model)
-        self.assertIn("Experimental oil signal: Oil-like signal", out[0])
+        self.assertIn("Oil prediction: OIL", out[0])
         self.assertIn("EXPERIMENTAL MODEL PREDICTION (NOT VALIDATED)", out[0])
         self.assertNotIn("Validated classification:", out[0])
 
