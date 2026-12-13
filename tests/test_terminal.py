@@ -142,3 +142,23 @@ class TerminalTests(unittest.TestCase):
                  lambda _: None)
             collect.assert_called_once()
         self.assertFalse(self.state["pump"])
+
+
+    def test_motor_empty_requires_explicit_safe_setup_and_confirmation(self):
+        from app.terminal import empty_motor_calibration
+        from unittest.mock import patch
+        with patch("app.mode_control.empty_motor_records") as collect:
+            empty_motor_calibration(self.cycle,self.reader("UNKNOWN"),lambda _:None)
+            empty_motor_calibration(self.cycle,self.reader("BYPASS","motor","DRY","3","NO"),lambda _:None)
+            collect.assert_not_called()
+            empty_motor_calibration(self.cycle,self.reader("BYPASS","motor","DRY","3","YES"),lambda _:None)
+            collect.assert_called_once()
+            self.assertEqual(collect.call_args.args[:5],(self.cycle,"motor","DRY",3,"BYPASS"))
+        self.assertFalse(self.state["pump"])
+
+    def test_motor_empty_menu_routes_to_calibration(self):
+        from unittest.mock import patch
+        with patch("app.terminal.empty_motor_calibration") as collect:
+            menu(lambda:self.cycle,self.pump,lambda:None,self.reader("D","Q"),lambda _:None)
+            collect.assert_called_once()
+        self.assertFalse(self.state["pump"])

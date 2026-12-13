@@ -7,7 +7,7 @@ from app.runtime import SystemClock
 from config import DEFAULT_RECORD_COUNT
 from services.edge_model import load_model, LABELS
 
-MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\nW = Clean water calibration (NORMAL)\nE = Empty chamber calibration (pump disconnected)\n"
+MENU = ("B = Optical baseline (bench only)\nC = Labeled dataset recording\nW = Clean water calibration (NORMAL)\nE = Empty chamber calibration (pump disconnected)\nD = Empty chamber calibration (motor active; safe setup required)\n"
         "P = Prediction test\nA = Autonomous monitoring\n"
         "H = Hardware diagnostics\nF = Flush water path (60 seconds)\nS = Stop / pump OFF\nQ = Exit to REPL")
 
@@ -115,6 +115,26 @@ def empty_calibration(cycle, read=input, output=print):
     empty_records(cycle, group, condition, count, output)
 
 
+def empty_motor_calibration(cycle, read=input, output=print):
+    from app.mode_control import empty_motor_records
+    cycle.pump(False)
+    output("Motor-active empty calibration: keep the clean optical chamber empty and UV enclosed.")
+    output("BYPASS = rated primed pump circulates clean water separately from the optical chamber.")
+    output("DRY_RATED = manufacturer explicitly permits 60-second dry running at this voltage and duty cycle.")
+    output("Do not run a water-lubricated or unverified pump dry.")
+    setup = read("Verified pump setup (BYPASS/DRY_RATED) > ").strip().upper()
+    if setup not in ("BYPASS", "DRY_RATED"):
+        output("Cancelled: safe pump setup not confirmed; pump OFF.")
+        return
+    group = read("Independent empty preparation ID > ").strip()
+    condition = read("Condition (DRY/DAMP) > ").strip().upper()
+    count = int(read("Number of acquisitions [3] > ").strip() or "3")
+    if read("Confirm safe pump setup, oil-free empty chamber and enclosed UV (YES) > ").strip() != "YES":
+        output("Cancelled; pump OFF.")
+        return
+    empty_motor_records(cycle, group, condition, count, setup, output)
+
+
 def prediction(cycle, read=input, output=print, loader=load_model):
     model = loader()
     if read("Confirm unseen sample, primed pump and enclosed UV (YES) > ").strip() != "YES":
@@ -149,7 +169,8 @@ def menu(cycle_factory, pump, autonomous, read=input, output=print):
                     autonomous()
                 continue
             actions = {"B": baseline, "C": calibration, "W": clean_water_calibration,
-                       "P": prediction, "H": diagnostic, "E": empty_calibration}
+                       "P": prediction, "H": diagnostic, "E": empty_calibration,
+                       "D": empty_motor_calibration}
             if cmd not in actions:
                 output("Unknown command")
                 continue

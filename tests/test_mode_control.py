@@ -86,3 +86,45 @@ class ModeTests(unittest.TestCase):
         self.assertIn("Oil check: retest needed", html)
         self.assertIn("2026-12-12T10:41:20Z", html)
         self.assertIn("Filling: 10/30 seconds", html)
+
+
+    def test_motor_active_empty_uses_production_timing_and_separate_label(self):
+        from app.mode_control import empty_motor_records
+        from drivers.as7341 import CHANNELS
+        clock = Clock()
+        state = {"pump": False}
+        changes, reads, rows = [], [], []
+        def pump(value):
+            state["pump"] = value
+            changes.append((clock.ticks_ms(), value))
+        class MotorSensor:
+            def read_spectrum(self):
+                self_outer.assertTrue(state["pump"])
+                reads.append(clock.ticks_ms())
+                return dict((key, 20) for key in CHANNELS)
+        self_outer = self
+        empty_motor_records(SamplingCycle(clock, pump, MotorSensor()),
+                            "EMPTY-MOTOR-001", "DRY", 2, "BYPASS", lambda _: None, rows.append)
+        self.assertEqual(reads, [30000,36000,42000,48000,54000,120000,126000,132000,138000,144000])
+        self.assertEqual([t for t,v in changes if v], [0,90000])
+        self.assertIn((60000,False), changes)
+        self.assertIn((150000,False), changes)
+        self.assertFalse(state["pump"])
+        self.assertEqual(len(rows),2)
+        self.assertTrue(all(r["label"]=="EMPTY" and r["waterType"]=="AIR" and
+                            r["pumpMode"]=="ON" and r["pumpSetup"]=="BYPASS" and
+                            len(r["rawUvOn"])==5 for r in rows))
+
+    def test_motor_active_empty_failure_stops_pump_and_does_not_save(self):
+        from app.mode_control import empty_motor_records
+        clock=Clock()
+        calls, rows=[], []
+        class FailedSensor:
+            def read_spectrum(self):
+                raise KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            empty_motor_records(SamplingCycle(clock,calls.append,FailedSensor()),
+                                "motor", "DRY", 1, "BYPASS", lambda _:None, rows.append)
+        self.assertIn(True,calls)
+        self.assertFalse(calls[-1])
+        self.assertEqual(rows,[])

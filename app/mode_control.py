@@ -76,6 +76,42 @@ def empty_records(cycle, group, condition, count, output=print, save=None):
     cycle.pump(False)
 
 
+def empty_motor_records(cycle, group, condition, count, pump_setup, output=print, save=None):
+    """Serial-only, operator-confirmed empty optical path with a safe operating pump."""
+    from app.dataset_recorder import append_record, validate_count, validate_text
+    from app.sampling import CYCLE_MS
+    cycle.pump(False)
+    group = validate_text(group, "sample ID")
+    if condition not in ("DRY", "DAMP"):
+        raise ValueError("Choose DRY or DAMP")
+    if pump_setup not in ("BYPASS", "DRY_RATED"):
+        raise ValueError("Verified safe pump setup required")
+    validate_count(count)
+    try:
+        for i in range(count):
+            start = cycle.clock.ticks_ms()
+            output("EMPTY MOTOR acquisition %d/%d; pump ON for production cycle" % (i + 1, count))
+            def progress(message):
+                if message.startswith("AS7341:") or message.startswith("Pump OFF"):
+                    output(message)
+                elif message.startswith("Pump ON"):
+                    output("Pump ON command; optical chamber must remain empty")
+            record = cycle.run(include_raw=True, progress=progress)
+            record.update(sampleGroup=group, label="EMPTY", waterType="AIR", oilType="",
+                          concentrationNote=condition, sampleNumber=i + 1,
+                          pumpMode="ON", pumpSetup=pump_setup)
+            if save is None:
+                append_record(record, EMPTY_DATASET)
+            else:
+                save(record)
+            output("EMPTY MOTOR saved %d/%d: %s" % (i + 1, count, record["uvOn"]))
+            remaining = CYCLE_MS - cycle.clock.ticks_diff(cycle.clock.ticks_ms(), start)
+            if i + 1 < count and remaining > 0:
+                cycle.clock.sleep_ms(remaining)
+    finally:
+        cycle.pump(False)
+
+
 def validate_job(fields):
     from app.dataset_recorder import metadata, validate_count, validate_text
     action = fields.get("action")
